@@ -350,18 +350,38 @@ class TechnicalDebtCalculator:
             return "F"
 
 
-def calculate_technical_debt(conn: sqlite3.Connection) -> dict[str, Any]:
+def calculate_technical_debt(
+    conn: sqlite3.Connection,
+    summary_only: bool = False,
+    limit: int = 50,
+) -> dict[str, Any]:
     """
     Calculate technical debt for the codebase.
 
     Args:
         conn: Database connection.
+        summary_only: When True, omit the per-file ``all_files`` list and
+            truncate ``top_debt_files`` to ``limit`` entries. Produces a
+            much smaller payload suitable for automated consumption.
+        limit: Maximum number of files to include in ``top_debt_files``
+            when ``summary_only`` is True (default 50). Has no effect when
+            ``summary_only`` is False.
 
     Returns:
         Debt analysis results.
     """
     calculator = TechnicalDebtCalculator(conn)
-    return calculator.calculate_all()
+    result = calculator.calculate_all()
+
+    if summary_only:
+        # Drop the verbose per-file list and cap top_debt_files.
+        result.pop("all_files", None)
+        if "top_debt_files" in result:
+            result["top_debt_files"] = result["top_debt_files"][:limit]
+        result["truncated"] = True
+        result["limit"] = limit
+
+    return result
 
 
 def calculate_file_debt(conn: sqlite3.Connection, file_path: str) -> dict[str, Any]:

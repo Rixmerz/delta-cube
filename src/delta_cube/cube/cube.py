@@ -106,6 +106,7 @@ class DeltaCodeCube:
         directory: str,
         patterns: list[str] | None = None,
         recursive: bool = True,
+        extra_excludes: list[str] | None = None,
     ) -> list[CodePoint]:
         """
         Index all code files in a directory.
@@ -114,6 +115,7 @@ class DeltaCodeCube:
             directory: Path to directory.
             patterns: Glob patterns for files (default: common code extensions).
             recursive: Whether to search recursively.
+            extra_excludes: Additional directory names to skip beyond the defaults.
 
         Returns:
             List of created CodePoints.
@@ -132,8 +134,8 @@ class DeltaCodeCube:
                 files = dir_path.glob(pattern)
 
             for file_path in files:
-                # Skip node_modules, .git, etc.
-                if self._should_skip(file_path):
+                # Skip node_modules, .git, worktrees, etc.
+                if self._should_skip(file_path, extra_excludes):
                     continue
 
                 try:
@@ -151,20 +153,38 @@ class DeltaCodeCube:
 
         return code_points
 
-    def _should_skip(self, file_path: Path) -> bool:
-        """Check if file should be skipped during indexing."""
-        skip_dirs = {
-            "node_modules",
-            ".git",
-            ".next",
-            "__pycache__",
-            ".venv",
-            "venv",
-            "dist",
-            "build",
-            ".cache",
-            "coverage",
-        }
+    # Default directory names to exclude from indexing.
+    # Applied by checking every path component (part).
+    DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({
+        "node_modules",
+        ".git",
+        ".next",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+        ".cache",
+        "coverage",
+        # jig / agent worktree snapshots
+        "worktrees",
+        ".jig",
+    })
+
+    def _should_skip(self, file_path: Path, extra_excludes: list[str] | None = None) -> bool:
+        """Check if file should be skipped during indexing.
+
+        Args:
+            file_path: Path to evaluate.
+            extra_excludes: Additional directory-name patterns to exclude on top
+                of ``DEFAULT_SKIP_DIRS``.
+
+        Returns:
+            True if the file should be excluded from indexing.
+        """
+        skip_dirs = self.DEFAULT_SKIP_DIRS
+        if extra_excludes:
+            skip_dirs = skip_dirs | frozenset(extra_excludes)
 
         for part in file_path.parts:
             if part in skip_dirs:
@@ -953,6 +973,9 @@ class DeltaCodeCube:
     def prune_stale_files(self) -> list[str]:
         """Remove indexed files that no longer exist on disk.
 
+        Contracts referencing pruned code_points are cleaned up automatically
+        via the ON DELETE CASCADE constraint defined in the schema.
+
         Returns:
             List of file paths that were pruned from the index.
         """
@@ -961,20 +984,54 @@ class DeltaCodeCube:
 
         for cp in all_points:
             if not Path(cp.file_path).exists():
+                # CASCADE handles contracts/deltas/tensions cleanup automatically.
                 self.conn.execute(
                     "DELETE FROM code_points WHERE id = ?",
                     (cp.id,),
-                )
-                # Also clean up contracts referencing this file
-                self.conn.execute(
-                    "DELETE FROM contracts WHERE file_a = ? OR file_b = ?",
-                    (cp.file_path, cp.file_path),
                 )
                 pruned.append(cp.file_path)
 
         if pruned:
             self.conn.commit()
             logger.info(f"Pruned {len(pruned)} stale files from index")
+
+        return pruned
+
+    def prune_excluded_files(
+        self,
+        extra_excludes: list[str] | None = None,
+        dry_run: bool = False,
+    ) -> list[str]:
+        """Remove indexed entries whose paths match the default or extra exclusion patterns.
+
+        Useful for cleaning up files that were indexed before exclusion patterns
+        were introduced (e.g. .claude/worktrees/* entries).
+
+        Args:
+            extra_excludes: Additional directory names to treat as excluded,
+                beyond the DEFAULT_SKIP_DIRS set.
+            dry_run: If True, return the list of would-be-pruned paths without
+                actually deleting anything.
+
+        Returns:
+            List of file paths removed (or that would be removed when dry_run=True).
+        """
+        all_points = self._get_all_code_points()
+        pruned = []
+
+        for cp in all_points:
+            path = Path(cp.file_path)
+            if self._should_skip(path, extra_excludes):
+                pruned.append(cp.file_path)
+                if not dry_run:
+                    self.conn.execute(
+                        "DELETE FROM code_points WHERE id = ?",
+                        (cp.id,),
+                    )
+
+        if pruned and not dry_run:
+            self.conn.commit()
+            logger.info(f"Pruned {len(pruned)} excluded files from index")
 
         return pruned
 

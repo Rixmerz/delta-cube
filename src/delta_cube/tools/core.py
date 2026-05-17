@@ -34,6 +34,7 @@ def register_core_tools(mcp):
         path: str,
         patterns: list[str] | None = None,
         recursive: bool = True,
+        extra_excludes: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Index all code files in a directory.
@@ -41,10 +42,16 @@ def register_core_tools(mcp):
         Automatically prunes stale files (deleted from disk) before indexing
         to keep the index in sync with the filesystem.
 
+        The following directories are always excluded by default:
+        node_modules, .git, .next, __pycache__, .venv, venv, dist, build,
+        .cache, coverage, worktrees, .jig
+
         Args:
             path: Absolute path to directory.
             patterns: Glob patterns for files (default: js, ts, py, go, java).
             recursive: Whether to search recursively (default: True).
+            extra_excludes: Additional directory names to exclude beyond the
+                defaults (e.g. ["vendor", "third_party"]).
 
         Returns:
             Summary of indexed files and pruned stale entries.
@@ -55,7 +62,7 @@ def register_core_tools(mcp):
             # Prune files that no longer exist on disk
             pruned = cube.prune_stale_files()
 
-            code_points = cube.index_directory(path, patterns, recursive)
+            code_points = cube.index_directory(path, patterns, recursive, extra_excludes)
 
             return convert_numpy_types({
                 "indexed_count": len(code_points),
@@ -73,23 +80,38 @@ def register_core_tools(mcp):
 
     @mcp.tool()
     def cube_prune_stale(
+        extra_excludes: list[str] | None = None,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         """
-        Remove indexed files that no longer exist on disk.
+        Remove indexed files that no longer exist on disk or match exclusion patterns.
 
-        Scans all indexed code points and deletes entries whose files
-        have been removed from the filesystem. Also cleans up contracts
-        referencing pruned files.
+        Runs two passes:
+        1. Stale pruning: deletes entries whose files are gone from the filesystem.
+        2. Exclusion pruning: deletes entries whose paths fall inside excluded
+           directories (e.g. .claude/worktrees, .jig, node_modules). This catches
+           files that were indexed before the default exclusion patterns were added.
+
+        Args:
+            extra_excludes: Additional directory names to treat as excluded beyond
+                the built-in defaults (node_modules, .git, worktrees, .jig, etc.).
+            dry_run: If True, return counts and paths without deleting anything.
+                Only applies to exclusion pruning; stale pruning always deletes.
 
         Returns:
-            Count and list of pruned file paths.
+            Counts and lists of pruned file paths, split by reason.
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
-            pruned = cube.prune_stale_files()
+            stale = cube.prune_stale_files() if not dry_run else []
+            excluded = cube.prune_excluded_files(extra_excludes=extra_excludes, dry_run=dry_run)
             return {
-                "pruned_count": len(pruned),
-                "pruned_files": pruned,
+                "stale_pruned_count": len(stale),
+                "stale_pruned_files": stale,
+                "excluded_pruned_count": len(excluded),
+                "excluded_pruned_files": excluded,
+                "total_pruned": len(stale) + len(excluded),
+                "dry_run": dry_run,
             }
 
     @mcp.tool()

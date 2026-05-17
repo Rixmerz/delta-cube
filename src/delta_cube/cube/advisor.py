@@ -338,12 +338,21 @@ class RefactoringAdvisor:
         self.suggestions.sort(key=lambda s: (priority_order.get(s.priority, 4), s.action))
 
 
-def get_refactoring_suggestions(conn: sqlite3.Connection) -> dict[str, Any]:
+def get_refactoring_suggestions(
+    conn: sqlite3.Connection,
+    summary_only: bool = False,
+    limit: int = 50,
+) -> dict[str, Any]:
     """
     Get prioritized refactoring suggestions.
 
     Args:
         conn: Database connection.
+        summary_only: When True, return only aggregate counts without the full
+            ``suggestions`` list. Produces a much smaller payload.
+        limit: Maximum number of suggestions to include when ``summary_only``
+            is False (default 50). Suggestions are already sorted by priority,
+            so this keeps the highest-priority items.
 
     Returns:
         Dictionary with suggestions and summary.
@@ -359,9 +368,19 @@ def get_refactoring_suggestions(conn: sqlite3.Connection) -> dict[str, Any]:
         by_action.setdefault(s.action, []).append(s.to_dict())
         by_priority[s.priority] = by_priority.get(s.priority, 0) + 1
 
-    return {
+    result: dict[str, Any] = {
         "total_suggestions": len(suggestions),
         "by_action": {k: len(v) for k, v in by_action.items()},
         "by_priority": by_priority,
-        "suggestions": [s.to_dict() for s in suggestions],
     }
+
+    if summary_only:
+        result["truncated"] = True
+        result["limit"] = limit
+    else:
+        result["suggestions"] = [s.to_dict() for s in suggestions[:limit]]
+        if len(suggestions) > limit:
+            result["truncated"] = True
+            result["limit"] = limit
+
+    return result

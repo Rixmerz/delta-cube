@@ -165,7 +165,10 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(cluster_codebase(conn, k=k))
 
     @mcp.tool()
-    def cube_get_suggestions() -> dict[str, Any]:
+    def cube_get_suggestions(
+        summary_only: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
         """
         Get prioritized refactoring suggestions for the codebase.
 
@@ -188,29 +191,31 @@ def register_analysis_tools(mcp):
             - Step-by-step instructions
             - Supporting metrics
 
+        Args:
+            summary_only: If True, return only aggregate counts (by_action,
+                by_priority) without the full suggestions list. Use this for
+                lightweight overview — avoids large payloads on big codebases.
+            limit: Maximum number of suggestions to include in the response
+                (default 50). Highest-priority items are kept. Has no effect
+                when summary_only=True.
+
         Returns:
             Prioritized suggestions with summary by action and priority.
 
-        Example output:
-            {
-                "total_suggestions": 5,
-                "by_action": {"split": 2, "move": 2, "remove": 1},
-                "by_priority": {"high": 2, "medium": 2, "low": 1},
-                "suggestions": [
-                    {
-                        "action": "split",
-                        "priority": "high",
-                        "target_files": ["database.js"],
-                        "description": "Split database.js into smaller modules",
-                        "steps": ["1. Analyze...", "2. Group...", ...]
-                    }
-                ]
-            }
+        Example — summary only:
+            cube_get_suggestions(summary_only=True)
+            → {"total_suggestions": 12, "by_action": {...}, "by_priority": {...}, "truncated": true}
+
+        Example — full (paginated):
+            cube_get_suggestions(limit=10)
+            → {"total_suggestions": 12, ..., "suggestions": [<top 10>], "truncated": true}
         """
         from delta_cube.cube.advisor import get_refactoring_suggestions
 
         with get_connection() as conn:
-            return convert_numpy_types(get_refactoring_suggestions(conn))
+            return convert_numpy_types(
+                get_refactoring_suggestions(conn, summary_only=summary_only, limit=limit)
+            )
 
     @mcp.tool()
     def cube_simulate_wave(
@@ -321,7 +326,10 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(detect_code_clones(conn))
 
     @mcp.tool()
-    def cube_get_debt() -> dict[str, Any]:
+    def cube_get_debt(
+        summary_only: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
         """
         Calculate technical debt score for the codebase.
 
@@ -337,21 +345,31 @@ def register_analysis_tools(mcp):
 
         Grades: A (0-20), B (21-40), C (41-60), D (61-80), F (81-100)
 
+        Args:
+            summary_only: If True, omit the full per-file ``all_files`` list
+                and cap ``top_debt_files`` to ``limit`` entries. Use this for
+                lightweight overview — avoids large payloads on big codebases.
+            limit: Maximum files in ``top_debt_files`` when summary_only=True
+                (default 50). Has no effect when summary_only=False.
+
         Returns:
             Debt analysis with scores, grades, and recommendations.
 
-        Example output:
-            {
-                "codebase_score": 42.5,
-                "codebase_grade": "C",
-                "by_grade": {"A": 5, "B": 8, "C": 4, "D": 2, "F": 1},
-                "top_debt_files": [...]
-            }
+        Example — summary only:
+            cube_get_debt(summary_only=True)
+            → {"codebase_score": 42.5, "grade": "C", "by_grade": {...},
+               "top_debt_files": [<up to limit>], "truncated": true}
+
+        Example — full (default):
+            cube_get_debt()
+            → {"codebase_score": 42.5, ..., "all_files": [...]}
         """
         from delta_cube.cube.debt import calculate_technical_debt
 
         with get_connection() as conn:
-            return convert_numpy_types(calculate_technical_debt(conn))
+            return convert_numpy_types(
+                calculate_technical_debt(conn, summary_only=summary_only, limit=limit)
+            )
 
     @mcp.tool()
     def cube_analyze_surface() -> dict[str, Any]:
