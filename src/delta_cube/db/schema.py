@@ -5,15 +5,15 @@ SCHEMA_SQL = """
 -- DeltaCodeCube Tables
 -- =============================================================================
 
--- Code points: Representation of code files in 63D feature space
+-- Code points: Representation of code files in 86D feature space
 CREATE TABLE IF NOT EXISTS code_points (
     id TEXT PRIMARY KEY,
     file_path TEXT NOT NULL UNIQUE,
     function_name TEXT,
 
     -- Features stored as JSON arrays
-    lexical_features TEXT NOT NULL,      -- JSON array [50 floats]
-    structural_features TEXT NOT NULL,   -- JSON array [8 floats]
+    lexical_features TEXT NOT NULL,      -- JSON array [65 floats]
+    structural_features TEXT NOT NULL,   -- JSON array [16 floats]
     semantic_features TEXT NOT NULL,     -- JSON array [5 floats]
 
     -- Metadata
@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS deltas (
     id TEXT PRIMARY KEY,
     code_point_id TEXT NOT NULL REFERENCES code_points(id) ON DELETE CASCADE,
 
-    old_position TEXT NOT NULL,          -- JSON array [63 floats]
-    new_position TEXT NOT NULL,          -- JSON array [63 floats]
+    old_position TEXT NOT NULL,          -- JSON array [86 floats]
+    new_position TEXT NOT NULL,          -- JSON array [86 floats]
 
     movement_magnitude REAL NOT NULL,
     lexical_change REAL NOT NULL,

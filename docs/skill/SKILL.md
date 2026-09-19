@@ -1,13 +1,13 @@
 ---
 name: dcc-analysis
-description: Analisis de codebase con DeltaCodeCube. Proporciona catalogo de 35 tools, flujos recomendados, y ejemplos de uso.
+description: Analisis de codebase con DeltaCodeCube. Proporciona catalogo de 36 tools, flujos recomendados, y ejemplos de uso.
 user-invocable: true
 argument-hint: "[help|index|diagnose|impact|report]"
 ---
 
 # DeltaCodeCube Analysis
 
-Catalogo completo de las 35 tools de DeltaCodeCube con flujos recomendados.
+Catalogo completo de las 36 tools de DeltaCodeCube con flujos recomendados.
 
 ## Subcomandos
 
@@ -26,7 +26,7 @@ Parsea `$ARGUMENTS` para determinar la accion:
 Muestra el catalogo organizado:
 
 ```
-DeltaCodeCube - 35 Tools en 63D Feature Space
+DeltaCodeCube - 36 Tools en 86D Feature Space
 
 INDEXACION:
   cube_index_directory  — Indexar directorio completo
@@ -35,7 +35,7 @@ INDEXACION:
 
 CONSULTA:
   cube_get_stats        — Estadisticas del cubo
-  cube_get_position     — Coordenadas 63D
+  cube_get_position     — Coordenadas 86D
   cube_list_code_points — Listar code points
   cube_get_temporal     — Features temporales (git)
 

@@ -1,6 +1,6 @@
 # Delta Cube
 
-Multi-dimensional code indexing — represent code as points in **63D feature space** (lexical, structural, semantic) for similarity search, impact analysis, and change detection.
+Multi-dimensional code indexing — represent code as points in **86D feature space** (lexical, structural, semantic) for similarity search, impact analysis, and change detection.
 
 > Originally `DeltaCodeCube` (DCC). The previous standalone repo was abandoned and the code lived inside [jig](https://github.com/Rixmerz/jig) and AgentCockpit. This repo is the extracted, standalone successor.
 
@@ -10,7 +10,7 @@ Delta Cube indexes a codebase and places every file as a point in a high-dimensi
 
 - **Similarity & clones** — find files that look alike (lexical, structural, or semantic axes); detect duplicates with Winnowing fingerprinting.
 - **Contracts & tensions** — track import/dependency relationships and flag when a change moves a file too far from its dependents (a *tension*).
-- **Deltas** — every reindex records the movement of a file in 63D space, with breakdown by axis.
+- **Deltas** — every reindex records the movement of a file in 86D space, with breakdown by axis.
 - **Centrality** — PageRank, hub/authority, betweenness over the dependency graph.
 - **Smells** — god files, orphans, circular deps, feature envy, hub overload, unstable interfaces, dead code candidates.
 - **Refactoring suggestions** — split / merge / move / extract / stabilize / remove / decouple, with steps and supporting metrics.

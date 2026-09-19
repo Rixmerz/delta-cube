@@ -59,7 +59,7 @@ class CodePoint:
     @property
     def position(self) -> np.ndarray:
         """
-        Full position vector in 63-dimensional space.
+        Full position vector in 86-dimensional space (65 lexical + 16 structural + 5 semantic).
 
         Returns:
             Concatenated feature vector [lexical, structural, semantic].

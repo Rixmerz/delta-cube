@@ -5,6 +5,11 @@ A Tension is created when a code file changes and its distance to dependent
 files deviates significantly from the baseline_distance recorded in contracts.
 This indicates that the change may have broken implicit dependencies.
 
+Both distances come from ``contracts.contract_distance`` so that the percent
+is a ratio of two numbers on one scale. A baseline recorded by a build older
+than 0.2.0 is Euclidean and will not compare; re-run ``cube_index_directory``
+to record contracts again.
+
 Features adaptive thresholds based on historical change patterns per file.
 """
 
@@ -20,7 +25,7 @@ from typing import Any
 import numpy as np
 
 from delta_cube.cube.code_point import CodePoint
-from delta_cube.cube.contracts import Contract
+from delta_cube.cube.contracts import contract_distance
 from delta_cube.cube.delta import Delta
 from delta_cube.utils.logger import get_logger
 
@@ -279,8 +284,9 @@ class TensionDetector:
                 if not caller_cp:
                     continue
 
-            # Calculate new distance
-            current_distance = caller_cp.distance_to(new_code_point)
+            # Calculate new distance — with the metric the baseline was
+            # recorded in. `contract_distance` is the one place that says which.
+            current_distance = contract_distance(caller_cp, new_code_point)
 
             # Calculate tension
             tension_magnitude = abs(current_distance - baseline_distance)
