@@ -271,6 +271,26 @@ def resolve_import_path(
 # =============================================================================
 
 
+#: The one metric a contract is measured in. A tension is |current - baseline|
+#: over baseline, so both numbers have to come from the same function or the
+#: percentage compares two scales: until 0.2.0 the baseline was Euclidean over
+#: the raw 86-D position and the current distance was cosine, and every
+#: tension percent was noise with a threshold on it. Cosine, because the
+#: lexical two thirds of the position are TF-IDF and `CodePoint.distance_to`
+#: already defaults to it for that reason.
+CONTRACT_DISTANCE_METHOD = "cosine"
+
+
+def contract_distance(caller: Any, callee: Any) -> float:
+    """Distance between two code points as a contract records it.
+
+    Called when a contract is created (the baseline) and when a callee is
+    reindexed (the current distance). Keeping both on one function is the
+    whole point; do not inline either side.
+    """
+    return float(caller.distance_to(callee, method=CONTRACT_DISTANCE_METHOD))
+
+
 class ContractDetector:
     """
     Detects and manages contracts between CodePoints.
@@ -324,9 +344,7 @@ class ContractDetector:
                     if code_point_id in code_points and callee_id in code_points:
                         caller_cp = code_points[code_point_id]
                         callee_cp = code_points[callee_id]
-                        baseline_distance = float(
-                            np.linalg.norm(caller_cp.position - callee_cp.position)
-                        )
+                        baseline_distance = contract_distance(caller_cp, callee_cp)
 
                     # Generate contract ID
                     contract_id = _generate_contract_id(code_point_id, callee_id)
