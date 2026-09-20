@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS tensions (
     delta_id TEXT NOT NULL REFERENCES deltas(id) ON DELETE CASCADE,
 
     tension_magnitude REAL NOT NULL,
+    -- |current - baseline|, which loses the sign. Readers reconstructed the
+    -- current distance as baseline + magnitude, so a change that moved a file
+    -- CLOSER to its caller was reported as having moved it away, by twice the
+    -- real amount. Nullable because rows written before this column existed
+    -- cannot have it, and inventing one is the bug this column fixes.
+    current_distance REAL,
     status TEXT NOT NULL DEFAULT 'detected'
         CHECK (status IN ('detected', 'reviewed', 'resolved', 'ignored')),
 

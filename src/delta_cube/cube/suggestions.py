@@ -12,8 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from delta_cube.cube.delta import Delta
-from delta_cube.cube.tension import Tension
 from delta_cube.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -184,7 +182,6 @@ def extract_relevant_snippets(
 
         content = path.read_text(encoding="utf-8")
         lines = content.split("\n")
-        extension = path.suffix.lower()
 
     except Exception as e:
         return {"error": str(e)}
@@ -485,10 +482,10 @@ class SuggestionGenerator:
         if analysis.change_type == "structural":
             guidance["steps"] = [
                 f"1. Open {caller_name} and locate imports from {callee_name}",
-                f"2. Check if any imported functions/classes have changed signatures",
-                f"3. Look for TypeScript/JSDoc errors that indicate type mismatches",
-                f"4. Update function calls to match new signatures",
-                f"5. Run tests to verify the integration still works",
+                "2. Check if any imported functions/classes have changed signatures",
+                "3. Look for TypeScript/JSDoc errors that indicate type mismatches",
+                "4. Update function calls to match new signatures",
+                "5. Run tests to verify the integration still works",
             ]
             guidance["warnings"] = [
                 "Function parameters may have changed",
@@ -500,8 +497,8 @@ class SuggestionGenerator:
             guidance["steps"] = [
                 f"1. Check if any exports from {callee_name} were renamed",
                 f"2. Search {caller_name} for references to old names",
-                f"3. Update import statements if needed",
-                f"4. Update any string references to renamed items",
+                "3. Update import statements if needed",
+                "4. Update any string references to renamed items",
             ]
             guidance["warnings"] = [
                 "Variable or function names may have changed",
@@ -512,8 +509,8 @@ class SuggestionGenerator:
             guidance["steps"] = [
                 f"1. Review the purpose of {callee_name} - it may have changed",
                 f"2. Determine if {caller_name} should still depend on it",
-                f"3. Consider if a different module better serves the need",
-                f"4. Update the integration approach if the domain shifted",
+                "3. Consider if a different module better serves the need",
+                "4. Update the integration approach if the domain shifted",
             ]
             guidance["warnings"] = [
                 "The file's purpose may have fundamentally changed",

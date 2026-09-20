@@ -8,7 +8,6 @@ A CodePoint represents a code file (or function) as a vector in 86-dimensional s
 """
 
 import hashlib
-import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +26,15 @@ from delta_cube.cube.features.structural import STRUCTURAL_DIMS
 
 # Total dimensions
 TOTAL_DIMS = LEXICAL_DIMS + STRUCTURAL_DIMS + SEMANTIC_DIMS  # 65 + 16 + 5 = 86
+
+
+class DimensionMismatch(ValueError):
+    """Two points were measured by different builds of the feature extractor.
+
+    Raised rather than padded: see `CodePoint._normalize_vectors`. Every tool
+    handler already catches broadly, so this surfaces to the caller as an
+    error naming the remedy instead of as a distance nobody can tell is wrong.
+    """
 
 
 @dataclass
@@ -89,15 +97,30 @@ class CodePoint:
 
     @staticmethod
     def _normalize_vectors(v1: np.ndarray, v2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Normalize two vectors to the same dimension by padding the shorter one."""
+        """Return both vectors, or refuse when they came from different builds.
+
+        This used to zero-pad the shorter one. A vector of the wrong length is
+        not a short vector — it is a row written by a different build of the
+        feature extractor, and the count has moved before: the schema comments
+        still said 50 lexical and 8 structural floats while the code wrote 65
+        and 16. Padding made those rows comparable, and the padding reads as
+        "this file has none of those features" when the truth is that nobody
+        measured them. Every distance came back plausible and wrong, with
+        nothing raised and nothing logged.
+
+        It is the same defect the contract metric had, one layer down: two
+        things that are not comparable, compared anyway, producing a number a
+        gate would act on. A named refusal that says how to fix it is the only
+        answer that cannot be misread.
+        """
         if len(v1) == len(v2):
             return v1, v2
-        max_len = max(len(v1), len(v2))
-        if len(v1) < max_len:
-            v1 = np.pad(v1, (0, max_len - len(v1)), mode='constant', constant_values=0)
-        if len(v2) < max_len:
-            v2 = np.pad(v2, (0, max_len - len(v2)), mode='constant', constant_values=0)
-        return v1, v2
+        raise DimensionMismatch(
+            f"cannot compare a {len(v1)}-dimensional point with a "
+            f"{len(v2)}-dimensional one: they were measured by different builds "
+            f"of the feature extractor (this build writes {TOTAL_DIMS}). "
+            f"Re-run cube_index_directory on this project to rebuild its points."
+        )
 
     def euclidean_distance_to(self, other: "CodePoint") -> float:
         """
@@ -160,13 +183,10 @@ class CodePoint:
     @staticmethod
     def _cosine_distance(v1: np.ndarray, v2: np.ndarray) -> float:
         """Calculate cosine distance between two vectors."""
-        # Normalize to same dimension
-        if len(v1) != len(v2):
-            max_len = max(len(v1), len(v2))
-            if len(v1) < max_len:
-                v1 = np.pad(v1, (0, max_len - len(v1)), mode='constant', constant_values=0)
-            if len(v2) < max_len:
-                v2 = np.pad(v2, (0, max_len - len(v2)), mode='constant', constant_values=0)
+        # One rule for a length mismatch, in one place. This carried its own
+        # copy of the padding, so fixing the other one would have left half the
+        # call sites still quietly padding.
+        v1, v2 = CodePoint._normalize_vectors(v1, v2)
 
         norm1 = np.linalg.norm(v1)
         norm2 = np.linalg.norm(v2)

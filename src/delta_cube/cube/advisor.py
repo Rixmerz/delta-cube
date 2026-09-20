@@ -15,11 +15,10 @@ Suggestion types:
 """
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
 from delta_cube.cube.graph import DependencyGraph
 from delta_cube.cube.smells import SmellDetector

@@ -161,10 +161,22 @@ def register_core_tools(mcp):
             cube = DeltaCodeCube(conn)
             results = cube.find_similar(path, limit, axis)
 
-            if not results:
+            if not results and not cube.last_skipped_points:
                 return {"error": f"File not indexed or no similar files found: {path}"}
 
-            return convert_numpy_types({"similar_files": results})
+            payload: dict[str, Any] = {"similar_files": results}
+            if cube.last_skipped_points:
+                # The scan covers every point on the machine, so a stale row
+                # from another project would otherwise silently shrink this
+                # answer. Naming the count is what makes it a partial result
+                # rather than a short one.
+                payload["skipped_points"] = cube.last_skipped_points
+                payload["note"] = (
+                    f"{cube.last_skipped_points} indexed point(s) were written by a "
+                    f"different build of the feature extractor and could not be "
+                    f"compared. Re-run cube_index_directory on their projects."
+                )
+            return convert_numpy_types(payload)
 
     @mcp.tool()
     def cube_search_by_domain(domain: str, limit: int = 10) -> dict[str, Any]:

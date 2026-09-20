@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "delta-cube"
-version = "0.2.0"
-description = "Multi-dimensional code indexing — represent code as points in 63D feature space for similarity search, impact analysis, and change detection."
+version = "0.3.0"
+description = "Multi-dimensional code indexing — represent code as points in 86D feature space for similarity search, impact analysis, and change detection."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -59,6 +59,34 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
+# Pinned, not defaulted. With no `select`, the rule set is whatever the
+# installed ruff calls default — and that moves between versions. This repo
+# declares `ruff>=0.6.0`, which resolved to 0.16.8, whose default enables 415
+# rules and reported 114 findings against a tree that was clean when it was
+# written. Nobody chose that set; a linter upgrade did, and a gate whose rules
+# depend on the day you ran it is not a gate.
+#
+# These four are ruff's long-standing default: pyflakes plus the pycodestyle
+# errors that catch real breakage. The same four vise pins, for the same
+# reason. The wider families were evaluated against this codebase and left out
+# on purpose:
+#
+#   BLE001 (20)  `except Exception` around an MCP tool handler. A handler that
+#                raises takes the server down mid-session, which is the same
+#                fail-open contract vise documents for its hooks. Deliberate.
+#   DTZ    (13)  every timestamp in the schema is a naive local ISO string,
+#                written by `datetime.now().isoformat()` and read back the same
+#                way. Making them aware is a schema migration; a half-migration
+#                where new rows are aware and old ones are naive is worse than
+#                either end of it.
+#   S      (61)  subprocess and try/except/pass, mostly in the git and file
+#                readers. Worth a real audit, which is not a lint sweep.
+#
+# Widen this list on purpose, one family at a time, never by upgrading the
+# linter.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.10"

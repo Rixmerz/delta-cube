@@ -19,12 +19,10 @@ Each factor is normalized to 0-100 and weighted to produce final score.
 
 import json
 import sqlite3
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
 from delta_cube.utils.logger import get_logger
 

@@ -21,7 +21,6 @@ Custom domains can be configured in .deltacodecube.json:
 """
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any

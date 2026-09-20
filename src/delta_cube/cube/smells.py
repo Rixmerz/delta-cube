@@ -19,12 +19,10 @@ Detected smells:
 """
 
 import sqlite3
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
 from delta_cube.cube.graph import DependencyGraph
 from delta_cube.utils.logger import get_logger

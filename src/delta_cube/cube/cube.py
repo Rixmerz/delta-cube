@@ -16,11 +16,10 @@ from typing import Any
 
 import numpy as np
 
-from delta_cube.cube.code_point import CodePoint, create_code_point
+from delta_cube.cube.code_point import CodePoint, DimensionMismatch, create_code_point
 from delta_cube.cube.contracts import Contract, ContractDetector
-from delta_cube.cube.delta import Delta, DeltaTracker, create_delta
-from delta_cube.cube.features.semantic import get_dominant_domain
-from delta_cube.cube.tension import Tension, TensionDetector
+from delta_cube.cube.delta import DeltaTracker, create_delta
+from delta_cube.cube.tension import TensionDetector
 from delta_cube.cube.suggestions import SuggestionGenerator
 from delta_cube.utils.logger import get_logger
 
@@ -51,6 +50,10 @@ class DeltaCodeCube:
             conn: SQLite connection (should have dict_factory row_factory).
         """
         self.conn = conn
+        #: Points the last scan could not compare because another build of the
+        #: feature extractor wrote them. Read by the tool layer, which reports
+        #: it: a partial answer has to say that it is one.
+        self.last_skipped_points = 0
         self._ensure_tables()
         self.contract_detector = ContractDetector(conn)
         self.delta_tracker = DeltaTracker(conn)
@@ -260,26 +263,46 @@ class DeltaCodeCube:
         all_points = self._get_all_code_points()
 
         # Calculate distances
+        #
+        # A point measured by an older build cannot be compared, and this scan
+        # is over every point on the machine — the database has no project
+        # column, so one stale row left by some other repo would otherwise take
+        # down the whole query for every project on the box. Skip it, count it,
+        # and say so: a partial answer that reports what it left out is useful,
+        # and a padded distance that reports nothing is what this replaced.
         results = []
+        skipped = 0
         for cp in all_points:
             if cp.id == reference.id:
                 continue
 
-            if axis:
-                distance = reference.distance_in_axis(cp, axis)
-            else:
-                distance = reference.distance_to(cp)
+            try:
+                if axis:
+                    distance = reference.distance_in_axis(cp, axis)
+                else:
+                    distance = reference.distance_to(cp)
+                similarity = reference.similarity_to(cp)
+            except DimensionMismatch:
+                skipped += 1
+                continue
 
             results.append({
                 "file_path": cp.file_path,
                 "id": cp.id,
                 "distance": distance,
-                "similarity": reference.similarity_to(cp),
+                "similarity": similarity,
                 "dominant_domain": cp.dominant_domain,
             })
 
         # Sort by distance (ascending)
         results.sort(key=lambda x: x["distance"])
+
+        if skipped:
+            logger.warning(
+                f"skipped {skipped} point(s) written by a different build of the "
+                f"feature extractor; re-run cube_index_directory on them"
+            )
+        self.last_skipped_points = skipped
 
         return results[:limit]
 
@@ -502,6 +525,7 @@ class DeltaCodeCube:
         """
         all_points = self._get_all_code_points()
         results = []
+        skipped = 0
 
         # Get reference point if similar_to specified
         reference = None
@@ -525,10 +549,16 @@ class DeltaCodeCube:
                 "lines": cp.line_count,
             }
 
-            # Add similarity if reference provided
+            # Add similarity if reference provided. Same rule as find_similar:
+            # a point from another build is skipped rather than allowed to fail
+            # a scan that spans every project on the machine.
             if reference and cp.id != reference.id:
-                result["distance"] = reference.distance_to(cp)
-                result["similarity"] = reference.similarity_to(cp)
+                try:
+                    result["distance"] = reference.distance_to(cp)
+                    result["similarity"] = reference.similarity_to(cp)
+                except DimensionMismatch:
+                    skipped += 1
+                    continue
 
             results.append(result)
 
@@ -537,6 +567,13 @@ class DeltaCodeCube:
             results.sort(key=lambda x: x.get("distance", float("inf")))
         else:
             results.sort(key=lambda x: x["lines"], reverse=True)
+
+        if skipped:
+            logger.warning(
+                f"skipped {skipped} point(s) written by a different build of the "
+                f"feature extractor; re-run cube_index_directory on them"
+            )
+        self.last_skipped_points = skipped
 
         return results[:limit]
 

@@ -18,8 +18,19 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+          # This repo commits no `uv.lock`, and the action's default cache key
+          # globs `**/uv.lock`. With nothing to match it fails the step — not
+          # the install, the *setup* — so every run this workflow has ever had
+          # died there, before a single test body ran. Key on the file that
+          # does exist and that actually determines the environment.
+          cache-dependency-glob: "pyproject.toml"
+      # `uv pip install --system` needs an interpreter it can call the system
+      # one. `uv python install` downloads a managed build and does not make it
+      # that, so the install step behind it had never run either; this is the
+      # pairing uv documents for CI, and the one the sibling repo uses.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
       - name: Install
         run: uv pip install --system -e ".[dev]"
       - name: Lint

@@ -15,10 +15,9 @@ from typing import Any
 
 import numpy as np
 
-from delta_cube.cube.code_point import CodePoint, TOTAL_DIMS
+from delta_cube.cube.code_point import CodePoint
 from delta_cube.cube.features.lexical import LEXICAL_DIMS
 from delta_cube.cube.features.structural import STRUCTURAL_DIMS
-from delta_cube.cube.features.semantic import SEMANTIC_DIMS
 from delta_cube.utils.logger import get_logger
 
 logger = get_logger(__name__)

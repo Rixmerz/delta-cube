@@ -43,10 +43,38 @@ def init_database(db_path: Path | str | None = None) -> sqlite3.Connection:
 
     # Initialize schema
     _connection.executescript(SCHEMA_SQL)
+    _apply_additive_migrations(_connection)
     _connection.commit()
 
     logger.info("Database initialized successfully")
     return _connection
+
+
+#: Columns added after the first schema shipped, as (table, column, type).
+#:
+#: `CREATE TABLE IF NOT EXISTS` never revisits a table that already exists, so
+#: a column added to the schema only ever reaches a database created after it.
+#: Every install predating one would keep reading a column that is not there —
+#: a schema mismatch of exactly the kind `prune_stale_files` already shipped
+#: once. Additive and idempotent on purpose: no drops, no rewrites, no
+#: `user_version` bookkeeping to get out of step with the table itself, which
+#: `PRAGMA table_info` can always be asked about directly.
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("tensions", "current_distance", "REAL"),
+)
+
+
+def _apply_additive_migrations(conn: sqlite3.Connection) -> None:
+    """Add any column this build declares that the database on disk lacks."""
+    for table, column, decl in _ADDED_COLUMNS:
+        try:
+            existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        except sqlite3.DatabaseError:  # pragma: no cover - table absent on a fresh file
+            continue
+        if not existing or column in existing:
+            continue
+        logger.info(f"adding {table}.{column} to an existing database")
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 def get_database() -> sqlite3.Connection:
