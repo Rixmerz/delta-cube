@@ -7,17 +7,28 @@ got a different answer from anyone reading the manifest, and nothing said so.
 """
 
 import re
-import tomllib
 from pathlib import Path
 
 import delta_cube
 
 REPO = Path(__file__).resolve().parents[1]
 
+#: The manifest's own version line. Read with a regex rather than `tomllib`,
+#: which is 3.11+ while this package supports 3.10 — the matrix caught that on
+#: the first run of a CI that had never executed a test body before, which is
+#: the whole argument for repairing it.
+_VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.M)
+
+
+def _manifest_version() -> str:
+    text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    match = _VERSION_LINE.search(text)
+    assert match, "pyproject.toml has no top-level version line"
+    return match.group(1)
+
 
 def test_the_module_and_the_manifest_agree():
-    manifest = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
-    assert delta_cube.__version__ == manifest["project"]["version"]
+    assert delta_cube.__version__ == _manifest_version()
 
 
 def test_the_changelog_has_an_entry_for_this_version():
