@@ -10,10 +10,8 @@ Bug 3 — worktree pollution: index_directory included .claude/worktrees and .ji
 """
 
 import sqlite3
-import tempfile
 from pathlib import Path
 
-import pytest
 
 from delta_cube.db.schema import SCHEMA_SQL
 

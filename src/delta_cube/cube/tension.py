@@ -56,7 +56,8 @@ class Tension:
         caller_path: Path to the file that depends on the changed file.
         callee_path: Path to the file that changed.
         baseline_distance: Original "healthy" distance.
-        current_distance: Distance after the change.
+        current_distance: Distance after the change, or None for a tension
+            recorded before the column existed — see `get_tensions`.
         tension_magnitude: Absolute difference (current - baseline).
         tension_percent: Percentage change from baseline.
         status: 'detected', 'reviewed', 'resolved', 'ignored'.
@@ -71,7 +72,7 @@ class Tension:
     caller_path: str
     callee_path: str
     baseline_distance: float
-    current_distance: float
+    current_distance: float | None
     tension_magnitude: float
     tension_percent: float
     status: str = "detected"
@@ -130,7 +131,7 @@ class Tension:
             caller_path=data["caller_path"],
             callee_path=data["callee_path"],
             baseline_distance=data["baseline_distance"],
-            current_distance=data["current_distance"],
+            current_distance=data.get("current_distance"),
             tension_magnitude=data["tension_magnitude"],
             tension_percent=data["tension_percent"],
             status=data.get("status", "detected"),
@@ -378,15 +379,16 @@ class TensionDetector:
         self.conn.execute(
             """
             INSERT INTO tensions (
-                id, contract_id, delta_id, tension_magnitude,
+                id, contract_id, delta_id, tension_magnitude, current_distance,
                 status, suggested_action, created_at, resolved_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tension.id,
                 tension.contract_id,
                 tension.delta_id,
                 tension.tension_magnitude,
+                tension.current_distance,
                 tension.status,
                 tension.suggested_action,
                 tension.created_at.isoformat(),
@@ -453,10 +455,17 @@ class TensionDetector:
 
         tensions = []
         for row in cursor.fetchall():
-            # Calculate current_distance and tension_percent from stored data
+            # `tension_magnitude` is an absolute value, so it says how far the
+            # callee moved and not which way. Reconstructing the current
+            # distance as `baseline + magnitude` therefore reported every
+            # change as having pushed the two apart — including the ones that
+            # pulled them together, which came back wrong by twice the
+            # magnitude and read as the worst kind of tension rather than the
+            # best kind of refactor. It is stored now; a row written before the
+            # column existed reports None rather than a number nobody measured.
             tension_magnitude = row["tension_magnitude"]
             baseline_distance = row["baseline_distance"]
-            current_distance = baseline_distance + tension_magnitude  # Approximation
+            current_distance = row.get("current_distance")
 
             if baseline_distance > 0:
                 tension_percent = tension_magnitude / baseline_distance

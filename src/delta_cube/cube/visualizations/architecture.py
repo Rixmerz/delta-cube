@@ -174,7 +174,7 @@ class ArchitectureGenerator:
             Complete HTML page as string.
         """
         nodes_json = json.dumps([n.to_dict() for n in nodes])
-        links_json = json.dumps([l.to_dict() for l in links])
+        links_json = json.dumps([link.to_dict() for link in links])
         colors_json = json.dumps(self.DOMAIN_COLORS)
 
         html = f"""<!DOCTYPE html>

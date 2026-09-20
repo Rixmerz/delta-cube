@@ -9,7 +9,6 @@ from the baseline, a Tension is detected.
 """
 
 import hashlib
-import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -17,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
 from delta_cube.utils.logger import get_logger
 

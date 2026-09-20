@@ -28,7 +28,6 @@ Coupling metrics (3) - Estimated from code structure:
 
 import math
 import re
-from typing import Any
 
 import numpy as np
 
@@ -334,9 +333,12 @@ def _extract_coupling_metrics(content: str, extension: str) -> dict[str, float]:
     Returns:
         Dictionary with normalized coupling metrics.
     """
-    lines = content.split("\n")
-    non_empty_lines = [line for line in lines if line.strip()]
-    loc = len(non_empty_lines) or 1
+    # No LOC term on purpose. A `loc` was computed here and never used, which
+    # reads like an oversight and is not one to correct in passing: every
+    # metric below normalises against a fixed constant, so dividing by file
+    # size instead would move every point already stored in the cube and
+    # invalidate every baseline_distance recorded against them. Changing it is
+    # a reindex of every repo, not a tidy-up.
 
     # Count unique import sources
     import_sources: set[str] = set()

@@ -197,3 +197,62 @@ def test_the_adaptive_threshold_is_mean_plus_two_sigma_clamped(conn):
     expected = max(0.05, min(0.50, expected))
     assert detector.get_adaptive_threshold("callee") == pytest.approx(expected)
     assert 0.05 <= detector.get_adaptive_threshold("callee") <= 0.50
+
+
+def test_a_callee_that_moved_closer_is_not_reported_as_having_moved_away(conn):
+    """`tension_magnitude` is absolute, so it says how far and not which way.
+
+    Reading the current distance back as `baseline + magnitude` reported every
+    change as a separation, including the ones that pulled two files together
+    — wrong by twice the magnitude, and in the direction that turns a good
+    refactor into the worst tension on the board.
+    """
+    # Caller and callee start in opposite halves of the term space: far apart.
+    caller = _point("caller", 1, lexical=_vocab(first_half=True))
+    callee = _point("callee", 2, lexical=_vocab(first_half=False))
+    _store(conn, caller)
+    _store(conn, callee)
+    contract = _contract(conn, caller, callee)
+
+    # The callee is rewritten in the caller's vocabulary: it moved CLOSER.
+    moved = _point("callee", 99, lexical=_vocab(first_half=True))
+    moved.updated_at = _day(1)
+    delta = create_delta(callee, moved)
+    DeltaTracker(conn).save_delta(delta)
+
+    detector = TensionDetector(conn, use_adaptive=False)
+    (found,) = detector.detect_tensions(delta, moved, {"caller": caller})
+    assert found.current_distance < contract.baseline_distance, "it moved closer"
+
+    assert detector.save_tensions([found]) == 1
+    (read,) = detector.get_tensions(status="detected")
+    assert read.current_distance == pytest.approx(found.current_distance)
+    reconstructed = read.baseline_distance + read.tension_magnitude
+    assert read.current_distance != pytest.approx(reconstructed), (
+        "the old reconstruction would have put it here, on the wrong side"
+    )
+
+
+def test_a_tension_stored_before_the_column_existed_reports_no_current_distance(conn):
+    """None, not a number nobody measured. The severity still reads, because
+    it comes from the magnitude and the baseline, which were always stored."""
+    caller = _point("caller", 1, lexical=_vocab(first_half=True))
+    callee = _point("callee", 2, lexical=_vocab(first_half=True))
+    _store(conn, caller)
+    _store(conn, callee)
+    _contract(conn, caller, callee)
+    moved = _point("callee", 99, lexical=_vocab(first_half=False))
+    moved.updated_at = _day(1)
+    delta = create_delta(callee, moved)
+    DeltaTracker(conn).save_delta(delta)
+
+    detector = TensionDetector(conn, use_adaptive=False)
+    (found,) = detector.detect_tensions(delta, moved, {"caller": caller})
+    detector.save_tensions([found])
+    conn.execute("UPDATE tensions SET current_distance = NULL")
+    conn.commit()
+
+    (read,) = detector.get_tensions(status="detected")
+    assert read.current_distance is None
+    assert read.to_dict()["current_distance"] is None
+    assert read.severity in {"low", "medium", "high"}
