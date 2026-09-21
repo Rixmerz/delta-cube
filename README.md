@@ -19,6 +19,8 @@ Delta Cube indexes a codebase and places every file as a point in a high-dimensi
 - **Wave simulation** — propagate the impact of a change through dependents with attenuation.
 - **Visualizations** — interactive HTML for architecture diagram, dependency matrix, heatmap, timeline, and a 3D scatter of the cube.
 
+Smells, debt and centrality are **written back into the database** as a snapshot of the latest run, so a tool that only holds the file can read the verdict without running Delta Cube. The database is machine-wide, and `code_points.project` records which repository each file came from — `cube_list_projects` says what is in there and how much of it.
+
 ## Install
 
 ```bash
@@ -63,6 +65,7 @@ Add to your MCP client config (Claude Code, Cursor, etc.):
 | Analysis | `cube_analyze_graph`, `cube_get_centrality`, `cube_detect_smells`, `cube_cluster_files`, `cube_get_suggestions`, `cube_detect_clones`, `cube_get_debt`, `cube_analyze_surface`, `cube_detect_drift` |
 | Impact | `cube_analyze_impact`, `cube_simulate_wave`, `cube_predict_impact` |
 | Temporal | `cube_get_temporal` |
+| Projects | `cube_list_projects` |
 | Visualizations | `cube_export_html`, `cube_export_positions`, `cube_generate_timeline`, `cube_generate_matrix`, `cube_generate_heatmap`, `cube_generate_architecture` |
 
 ## Layout
@@ -80,6 +83,9 @@ src/delta_cube/
 │   ├── features/        # Feature extractors (lexical/structural/semantic/temporal)
 │   └── visualizations/  # HTML generators
 ├── db/                  # SQLite persistence
+│   ├── schema.py, database.py
+│   ├── analysis_store.py # smell/debt/centrality snapshots
+│   └── projects.py      # which repository a path belongs to
 ├── tools/               # MCP tool registrations
 ├── utils/
 └── visualization/

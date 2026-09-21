@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS code_points (
     line_count INTEGER NOT NULL DEFAULT 0,
     dominant_domain TEXT,
 
+    -- The repository root this file sits under, resolved at index time. The
+    -- database is machine-wide, so without this the only way to ask "which
+    -- rows belong to this project" was a prefix match the caller had to build
+    -- itself, and "which projects are in here" could not be asked at all.
+    -- Nullable: a file under no repository gets NULL rather than a guess, and
+    -- so does every row written before this column existed.
+    project TEXT,
+
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -78,6 +86,61 @@ CREATE TABLE IF NOT EXISTS tensions (
     resolved_at TEXT
 );
 
+-- Analysis snapshots
+-- =============================================================================
+--
+-- Smells, debt and centrality are derived: recomputed from code_points and
+-- contracts on every call, and until now they existed only inside a running
+-- process. Anything else holding this file could read what had been indexed
+-- and nothing about what the analysis concluded, so the verdict was reachable
+-- only by being delta-cube — which a tool that cannot call another MCP server
+-- is not.
+--
+-- These hold the LATEST result and no history. An analysis is a statement
+-- about the tree as it is now; a stale row that looks current is worse than
+-- an absent one, so every write replaces the snapshot it supersedes and
+-- carries the timestamp that says when it was taken.
+
+-- Code smells: one row per detected smell, replaced wholesale per run
+CREATE TABLE IF NOT EXISTS code_smells (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL,
+    project TEXT,
+    smell_type TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+    description TEXT NOT NULL,
+    suggestion TEXT,
+    metrics TEXT,                        -- JSON object, as the detector emitted it
+
+    detected_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Per-file metrics: debt and centrality, upserted per file
+--
+-- One table rather than two because both are per-file scalars keyed the same
+-- way, and a reader almost always wants them together — "this file is central
+-- AND carries debt" is the sentence that decides a refactor. They keep
+-- separate timestamps because they are computed by separate passes, and a row
+-- whose debt is fresh and whose centrality is a week old has to be able to
+-- say so.
+CREATE TABLE IF NOT EXISTS file_metrics (
+    file_path TEXT PRIMARY KEY,
+    project TEXT,
+
+    debt_score REAL,
+    debt_grade TEXT,
+    debt_breakdown TEXT,                 -- JSON object
+    debt_computed_at TEXT,
+
+    in_degree INTEGER,
+    out_degree INTEGER,
+    pagerank REAL,
+    hub_score REAL,
+    authority_score REAL,
+    betweenness REAL,
+    centrality_computed_at TEXT
+);
+
 -- Performance indexes
 CREATE INDEX IF NOT EXISTS idx_code_points_path ON code_points(file_path);
 CREATE INDEX IF NOT EXISTS idx_code_points_domain ON code_points(dominant_domain);
@@ -86,4 +149,9 @@ CREATE INDEX IF NOT EXISTS idx_contracts_callee ON contracts(callee_id);
 CREATE INDEX IF NOT EXISTS idx_deltas_code_point ON deltas(code_point_id);
 CREATE INDEX IF NOT EXISTS idx_tensions_status ON tensions(status);
 CREATE INDEX IF NOT EXISTS idx_tensions_contract ON tensions(contract_id);
+CREATE INDEX IF NOT EXISTS idx_code_points_project ON code_points(project);
+CREATE INDEX IF NOT EXISTS idx_code_smells_path ON code_smells(file_path);
+CREATE INDEX IF NOT EXISTS idx_code_smells_project ON code_smells(project);
+CREATE INDEX IF NOT EXISTS idx_code_smells_severity ON code_smells(severity);
+CREATE INDEX IF NOT EXISTS idx_file_metrics_project ON file_metrics(project);
 """

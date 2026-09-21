@@ -25,6 +25,7 @@ from typing import Any
 
 
 from delta_cube.utils.logger import get_logger
+from delta_cube.db.analysis_store import store_file_debt
 
 logger = get_logger(__name__)
 
@@ -370,6 +371,11 @@ def calculate_technical_debt(
     """
     calculator = TechnicalDebtCalculator(conn)
     result = calculator.calculate_all()
+
+    # Before the pop below, not after: `summary_only` drops `all_files` from
+    # the payload, and the payload is not what is being stored — the snapshot
+    # covers every file whether or not this caller wanted to read them.
+    store_file_debt(conn, result.get("all_files") or [])
 
     if summary_only:
         # Drop the verbose per-file list and cap top_debt_files.

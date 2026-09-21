@@ -212,6 +212,37 @@ def register_core_tools(mcp):
             return convert_numpy_types(cube.get_stats())
 
     @mcp.tool()
+    def cube_list_projects() -> dict[str, Any]:
+        """
+        List every project indexed in this database.
+
+        The database is machine-wide — one file for every repository indexed on
+        this machine — so "how much of this project is indexed" and "what else
+        is in here" were previously answerable only by matching path prefixes
+        by hand.
+
+        Files indexed before the project column existed, and files that sit
+        under no repository at all, are reported under a null project rather
+        than dropped: they are still in `code_points`, and omitting them would
+        make these counts disagree with `cube_get_stats`.
+
+        Returns:
+            One entry per project with its file count, total lines, and the
+            most recent index time.
+
+        Example:
+            cube_list_projects()
+            → {"projects": [{"project": "/home/me/api", "files": 214,
+                             "lines": 31002, "last_indexed": "..."}],
+               "count": 1}
+        """
+        from delta_cube.db.analysis_store import indexed_projects
+
+        with get_connection() as conn:
+            projects = indexed_projects(conn)
+            return convert_numpy_types({"projects": projects, "count": len(projects)})
+
+    @mcp.tool()
     def cube_list_code_points(limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """
         List all indexed code points.

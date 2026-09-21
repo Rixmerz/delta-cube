@@ -21,6 +21,7 @@ from delta_cube.cube.contracts import Contract, ContractDetector
 from delta_cube.cube.delta import DeltaTracker, create_delta
 from delta_cube.cube.tension import TensionDetector
 from delta_cube.cube.suggestions import SuggestionGenerator
+from delta_cube.db.projects import project_root
 from delta_cube.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -960,9 +961,9 @@ class DeltaCodeCube:
             INSERT INTO code_points (
                 id, file_path, function_name,
                 lexical_features, structural_features, semantic_features,
-                content_hash, line_count, dominant_domain,
+                content_hash, line_count, dominant_domain, project,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 cp.id,
@@ -974,6 +975,11 @@ class DeltaCodeCube:
                 cp.content_hash,
                 cp.line_count,
                 cp.dominant_domain,
+                # Resolved here rather than carried on CodePoint: the point is
+                # a position in feature space and the project is a fact about
+                # the filesystem. Putting it on the dataclass would make every
+                # constructor touch disk.
+                project_root(cp.file_path),
                 cp.created_at.isoformat(),
                 cp.updated_at.isoformat(),
             ),
@@ -991,6 +997,7 @@ class DeltaCodeCube:
                 content_hash = ?,
                 line_count = ?,
                 dominant_domain = ?,
+                project = ?,
                 updated_at = ?
             WHERE id = ?
             """,
@@ -1001,6 +1008,7 @@ class DeltaCodeCube:
                 cp.content_hash,
                 cp.line_count,
                 cp.dominant_domain,
+                project_root(cp.file_path),
                 cp.updated_at.isoformat(),
                 cp.id,
             ),

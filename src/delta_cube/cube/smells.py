@@ -26,6 +26,7 @@ from typing import Any
 
 from delta_cube.cube.graph import DependencyGraph
 from delta_cube.utils.logger import get_logger
+from delta_cube.db.analysis_store import store_smells
 
 logger = get_logger(__name__)
 
@@ -428,7 +429,9 @@ def detect_code_smells(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """
     detector = SmellDetector(conn)
     smells = detector.detect_all()
-    return [s.to_dict() for s in smells]
+    found = [s.to_dict() for s in smells]
+    store_smells(conn, found)
+    return found
 
 
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -457,6 +460,11 @@ def get_smell_summary(
     """
     detector = SmellDetector(conn)
     all_smells = detector.detect_all()
+    # Stored here too, not only in `detect_code_smells`: both are entry points
+    # and both run the full detection, so persisting in one of them leaves the
+    # snapshot fresh or stale depending on which tool the caller happened to
+    # reach for.
+    store_smells(conn, [s.to_dict() for s in all_smells])
 
     # --- aggregated counts (always computed from ALL smells, pre-filter) ---
     by_type: dict[str, int] = {}

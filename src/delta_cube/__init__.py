@@ -4,7 +4,7 @@ Represent code as points in 63D feature space for similarity search,
 impact analysis, and change detection.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __author__ = "Juan Pablo Diaz"
 
 __all__ = ["__version__"]
