@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from delta_cube.utils.logger import get_logger
+from delta_cube.db.analysis_store import store_centrality
 
 logger = get_logger(__name__)
 
@@ -477,6 +478,9 @@ def analyze_dependency_graph(conn: sqlite3.Connection, top_n: int = 10) -> dict[
     graph = DependencyGraph(conn)
     graph.build_graph()
     analysis = graph.analyze(top_n=top_n)
+    # From the nodes, not from `analysis`: the returned dict carries only the
+    # top N per metric, and a snapshot of the top ten is not a snapshot.
+    store_centrality(conn, [n.to_dict() for n in graph.nodes.values()])
     return analysis.to_dict()
 
 

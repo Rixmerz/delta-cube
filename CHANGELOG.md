@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.4.0] — 2026-09-21
+
+### Added — the analysis outlives the process that computed it
+
+Smells, debt and centrality were derived and discarded. Each one was recomputed
+from `code_points` and `contracts` on every call, returned to whoever asked,
+and never written down — so anything else holding this database file could read
+what had been indexed and nothing at all about what the analysis concluded. The
+verdict was reachable only by *being* delta-cube, which a tool that cannot call
+another MCP server is not. That is not a small gap for a database that is
+machine-wide by design: the whole reason it lives at a fixed path is that other
+things are meant to read it.
+
+Two tables now hold the latest result:
+
+- `code_smells` — one row per finding, with its type, severity, description,
+  suggestion and the detector's own metrics.
+- `file_metrics` — one row per file carrying both debt (score, grade, the
+  breakdown) and centrality (in/out degree, PageRank, hub, authority,
+  betweenness), with **separate timestamps** for the two halves, because they
+  are written by separate passes and a row whose debt is fresh and whose
+  centrality is a week old has to be able to say so.
+
+They hold a snapshot and never a history. An analysis is a statement about the
+tree as it is now, so each smell run replaces the previous one wholesale rather
+than appending — a snapshot that accumulates looks populated while describing a
+tree that no longer exists, and a smell someone fixed keeps being reported. The
+per-file metrics upsert instead of replacing, so running one pass cannot
+silently drop the other pass's columns out of a row that still looks complete.
+
+Persistence is wired at the module-level entry points the MCP tools call
+(`detect_code_smells`, `get_smell_summary`, `calculate_technical_debt`,
+`analyze_dependency_graph`), not inside the detectors, so which tool a caller
+reached for cannot decide whether the snapshot is fresh. `calculate_technical_debt`
+stores before `summary_only` drops `all_files`: the snapshot covers every file
+whether or not this caller wanted to read them, and `analyze_dependency_graph`
+stores from the graph's nodes rather than its result, because the result
+carries only the top N per metric and a snapshot of the top ten is not one.
+
+### Added — `code_points.project`, and the question it makes askable
+
+Every row was keyed by an absolute path, and nothing recorded which project the
+path belonged to. In a machine-wide database that made "the smells in this
+repository" a prefix match each caller had to build itself, and "which projects
+are in here" a question with no answer at all.
+
+`project` is resolved at index time as the nearest ancestor holding a VCS
+marker — `.git`, `.hg`, `.svn` — which is how every other tool on the machine
+identifies a repository, and the nearest one wins so a checkout inside a
+checkout is its own project. A file under no repository gets `NULL` rather than
+a guess: a column that invented a root for a scratch file would make every
+scoped query quietly wrong instead of quietly empty. Resolution is cached per
+directory, never raises, and is arrived at through
+`_ADDED_COLUMNS`, so a database created before this release gains the column
+rather than being read for one it does not have.
+
+`cube_list_projects` is the tool that asks. Rows written before the column
+existed report under a null project rather than being dropped, because they are
+still in `code_points` and omitting them would make the counts disagree with
+`cube_get_stats`.
+
+### Not changed
+
+The GitHub repository *description* still says 63D where the code, the README
+and the schema say 86D. It is a settings field rather than a file, so it cannot
+be fixed from a commit.
+
 ## [0.3.0] — 2026-09-20
 
 ### Behaviour change — a point of the wrong length is refused, not padded
