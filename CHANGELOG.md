@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- `cube_hotspots` no longer ranks generated or vendored files. Files below
+  directories named `migrations`, `alembic`, `node_modules`, `vendor`, `dist`,
+  `build` or `__generated__` (relative to the project root) are left out, the
+  payload reports how many as `excluded_generated`, and `include_generated=True`
+  turns the exclusion off. On a Flask app, six Alembic migrations were in the
+  top ten as orphans.
+- `cube_hotspots` on a project that was never indexed names one call,
+  `cube_hotspots(project=..., refresh=True)`, and that call now works: with
+  `refresh=True` it indexes the project first (`index_ms`) instead of failing,
+  so the "index, then refresh" pair is gone.
+
 - `cube_reindex` now brings the file's contracts in line with its current
   imports and reports what changed under `contracts`. It used to move the
   point and keep the imports the last `cube_index_directory` found, so an
