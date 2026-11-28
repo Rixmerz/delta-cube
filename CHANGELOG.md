@@ -2,6 +2,50 @@
 
 ## [Unreleased]
 
+### Added
+
+- `cube_hotspots(path="django/forms")` ranks only the files under that
+  directory (relative to the project root; an absolute path under it is
+  accepted). Scores are the whole-project ones, so a file keeps its score
+  whatever the scope; the result carries `path` and `files_in_path`. A scope
+  with nothing under it is an error that says what `path` means.
+- `cube_hotspots` leaves test files out by default (`excluded_tests`):
+  `tests` / `__tests__` directories, Maven `src/test`, `test_*.py`,
+  `*_test.py|go`, `*Test|Tests|IT.java`, `*.test|spec.js|ts`. `include_tests=True`
+  ranks them. `package-info.java` joins the generated/non-code exclusions
+  (`include_generated=True` ranks it).
+
+### Changed
+
+- `cube_review_changes`: a file that was indexed but never scored (no stored
+  debt) is reported as a `new` finding on its own numbers instead of making the
+  verdict `unknown`. `counts.unscored` counts them, and an `ok` verdict says how
+  many files were reported without a comparison. The verdict rests on the files
+  that had a baseline; a new file with a high/critical smell is still `unknown`.
+
+### Performance
+
+Django 5.1.4 (2,904 indexed files), unindexed project, 4 cores: the first
+`cube_hotspots(refresh=True)` went from 155 s (index 53 s + refresh 103 s) to
+24-29 s over two runs (index 15-17 s + refresh 9-12 s); `cube_review_changes` on a
+three-file change from 61 s to 8.5-9 s.
+
+- Git history (change frequency, staleness, authors) is read with one
+  `git log --name-status -M` per repository, cached for a few seconds and
+  reloaded when HEAD moves, instead of one `git log --follow` process per file
+  per consumer (about 5,000 spawns on that index). Renames are followed as
+  before; a copy is no longer credited with its source's history, which
+  `--follow` did.
+- Clone detection no longer compares every pair of files: a prefix filter
+  over the rarest fingerprints finds the same pairs (checked against the
+  brute-force comparison on Django: 8,020 clones, same order). Fingerprints of
+  files unchanged since the last pass are reused, and `cube_review_changes`
+  only counts clones of the files it scores.
+- Semantic domain scoring tokenises a file once instead of scanning it once
+  per keyword (identical scores).
+- `cube_hotspots(refresh=True)` and `calculate_technical_debt(smells=...)` no
+  longer run the smell pass twice.
+
 ### Fixed
 
 - `cube_hotspots` and `cube_review_changes` take `project` as the indexed

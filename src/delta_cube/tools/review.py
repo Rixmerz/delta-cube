@@ -33,13 +33,19 @@ def register_review_tools(mcp):
                       * a debt grade that dropped (e.g. B→C)
             unknown — not worse, and the evidence is incomplete: no smell
                       snapshot existed before this call, the project was not
-                      indexed, an indexed file had no stored debt, a
-                      never-indexed file carries a high/critical smell that
+                      indexed, a never-indexed file carries a
+                      high/critical smell that
                       cannot be compared, or a file could not be reindexed.
                       `reason` says which. Never read `unknown` as `ok`.
             ok      — none of the above. New medium/low smells and debt that
                       rose without changing grade are listed but do not flip
                       the verdict.
+
+        A new file (never indexed, or indexed but never scored) has nothing to
+        subtract: it is listed as kind `new` with its own debt, grade and
+        smells, and the verdict rests on the files that had a baseline. The
+        one absolute threshold is the smell gate: a new file carrying a
+        high/critical smell makes the verdict `unknown`, not `ok`.
 
         Cost, reported in `scope`: smells and centrality are recomputed for
         every indexed file in the database (there is no per-file pass) and
@@ -63,8 +69,11 @@ def register_review_tools(mcp):
             Each finding has file, kind (smell_new, smell_escalated,
             smell_resolved, tension_new, debt, new, error), severity, and
             `worse: true` when it is one that decided the verdict. A `new`
-            finding is a file never indexed before: it carries absolute
+            finding is a file with no earlier snapshot: it carries absolute
             numbers (debt, grade, smells), not a difference.
+            `counts.new` counts files never indexed, `counts.unscored` files
+            indexed but never scored; an `ok` verdict says how many were
+            reported without a comparison.
             Tensions are one finding per changed file however many
             dependents drifted; `counts.tensions_new` is the exact number.
 
@@ -91,6 +100,8 @@ def register_review_tools(mcp):
         churn: bool = False,
         refresh: bool = False,
         include_generated: bool = False,
+        path: str | None = None,
+        include_tests: bool = False,
     ) -> dict[str, Any]:
         """
         Which few files of a project matter most and are in the worst shape?
@@ -103,9 +114,13 @@ def register_review_tools(mcp):
         project that was never indexed. There is no step before it.
 
         Files under directories named migrations, alembic, node_modules,
-        vendor, dist, build or __generated__ (below the project root) are left
-        out of the ranking: they are generated or vendored, and an unimported
-        migration reads as an orphan. `excluded_generated` says how many.
+        vendor, dist, build or __generated__ (below the project root), and
+        `package-info.java`, are left out of the ranking: they are generated,
+        vendored or not code, and an unimported migration reads as an orphan.
+        `excluded_generated` says how many. Test files (a `tests` or
+        `__tests__` directory, `src/test`, `test_*.py`, `*_test.py|go`,
+        `*Test(s)|IT.java`, `*.test|spec.js|ts`) are left out too, counted in
+        `excluded_tests`.
 
         Score (0-100), higher = look here first:
             score = 100 * (0.40*central + 0.30*debt + 0.30*smells)
@@ -126,18 +141,26 @@ def register_review_tools(mcp):
                 Optional when exactly one project is indexed.
             limit: Rows returned (default 10).
             churn: Add git churn to the score. Off by default because it
-                walks history: one `git log` per candidate, for the top
-                max(3*limit, 30) files by the churn-free score.
+                reads history: one `git log` over the repository (cached for
+                a few seconds), for the top max(3*limit, 30) files by the
+                churn-free score.
             refresh: Recompute centrality, smells and debt first. A full pass
                 over every indexed file in the database; can take minutes on
                 a large index. `refresh_ms` reports what it cost. On a project
                 that was never indexed it indexes it first (`index_ms`).
             include_generated: Rank the generated / vendored files too
                 (default False).
+            path: Rank only files under this directory, given relative to
+                the project root (`django/forms`; an absolute path under the
+                root is accepted). Scores stay the ones the whole-project
+                ranking gives (centrality is normalised over the project),
+                so a file's score does not change with the scope. The result
+                carries `path` and `files_in_path`.
+            include_tests: Rank test files too (default False).
 
         Returns:
             project, files (indexed in the project, excluded ones included),
-            excluded_generated (how many of them the ranking left out), computed_at (the oldest
+            excluded_generated and excluded_tests (how many of them the ranking left out), computed_at (the oldest
             timestamp behind any ranked row), age_s, fresh (false when files
             were indexed after their metrics were computed — `stale_files`
             says how many), and hotspots: path (relative to the project
@@ -165,5 +188,7 @@ def register_review_tools(mcp):
                     churn=churn,
                     refresh=refresh,
                     include_generated=include_generated,
+                    path=path,
+                    include_tests=include_tests,
                 )
             )

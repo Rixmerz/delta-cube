@@ -127,16 +127,20 @@ class TechnicalDebtCalculator:
         self.file_smells: dict[str, int] = {}
         self.file_tensions: dict[str, int] = {}
 
-    def calculate_all(self) -> dict[str, Any]:
+    def calculate_all(self, smells: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """
         Calculate debt for all files and codebase.
+
+        Args:
+            smells: The result of a smell pass already run against the current
+                index. Passing it skips a second, identical pass.
 
         Returns:
             Complete debt analysis.
         """
         # Pre-calculate shared metrics
         self._calculate_clone_counts()
-        self._calculate_smell_counts()
+        self._count_smells(smells)
         self._calculate_tension_counts()
 
         # Calculate for each file
@@ -219,14 +223,9 @@ class TechnicalDebtCalculator:
         Returns:
             One FileDebt per path that is indexed. Unindexed paths are omitted.
         """
-        self._calculate_clone_counts()
-        if smells is None:
-            self._calculate_smell_counts()
-        else:
-            for smell in smells:
-                path = smell.get("file_path")
-                if path:
-                    self.file_smells[path] = self.file_smells.get(path, 0) + 1
+        # Only the reviewed files are scored, so only their clones are counted.
+        self._calculate_clone_counts(only=set(file_paths))
+        self._count_smells(smells)
         self._calculate_tension_counts()
 
         debts = []
@@ -334,18 +333,28 @@ class TechnicalDebtCalculator:
             recommendations=recommendations[:5],  # Top 5 recommendations
         )
 
-    def _calculate_clone_counts(self) -> None:
-        """Pre-calculate clone counts per file."""
+    def _calculate_clone_counts(self, only: set[str] | None = None) -> None:
+        """Pre-calculate clone counts per file (of `only`, when given)."""
         try:
             from delta_cube.cube.clones import CloneDetector
             detector = CloneDetector(self.conn)
-            clones = detector.analyze()
+            clones = detector.analyze(only=only)
 
             for clone in clones:
                 self.file_clones[clone.file_a] = self.file_clones.get(clone.file_a, 0) + 1
                 self.file_clones[clone.file_b] = self.file_clones.get(clone.file_b, 0) + 1
         except Exception as e:
             logger.debug(f"Could not calculate clones: {e}")
+
+    def _count_smells(self, smells: list[dict[str, Any]] | None) -> None:
+        """Smell counts from a finished pass, or from a new one when there is none."""
+        if smells is None:
+            self._calculate_smell_counts()
+            return
+        for smell in smells:
+            path = smell.get("file_path")
+            if path:
+                self.file_smells[path] = self.file_smells.get(path, 0) + 1
 
     def _calculate_smell_counts(self) -> None:
         """Pre-calculate smell counts per file."""
@@ -394,6 +403,7 @@ def calculate_technical_debt(
     conn: sqlite3.Connection,
     summary_only: bool = False,
     limit: int = 50,
+    smells: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Calculate technical debt for the codebase.
@@ -406,12 +416,14 @@ def calculate_technical_debt(
         limit: Maximum number of files to include in ``top_debt_files``
             when ``summary_only`` is True (default 50). Has no effect when
             ``summary_only`` is False.
+        smells: The result of a smell pass already run against the current
+            index (``detect_code_smells``); skips a second, identical pass.
 
     Returns:
         Debt analysis results.
     """
     calculator = TechnicalDebtCalculator(conn)
-    result = calculator.calculate_all()
+    result = calculator.calculate_all(smells=smells)
 
     # Before the pop below, not after: `summary_only` drops `all_files` from
     # the payload, and the payload is not what is being stored — the snapshot
