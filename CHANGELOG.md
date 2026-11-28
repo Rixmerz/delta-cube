@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A Claude Code plugin in `plugin/` (manifest, pinned `uvx delta-cube` MCP declaration and a `delta-cube` skill), installable from a marketplace via `git-subdir` path `plugin`.
+
 ## [0.5.0] — 2026-11-28
 
 ### Fixed
