@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-28
+
 ### Fixed
 
 - `circular_dependency` smells no longer depend on indexing order. They were
@@ -158,7 +160,7 @@ result of a smell pass that has already run instead of running a second one.
 ### Not changed
 
 No existing tool changed its signature or payload. No existing table or column
-changed. The version is not bumped by this entry.
+changed.
 
 ## [0.4.0] — 2026-09-21
 
