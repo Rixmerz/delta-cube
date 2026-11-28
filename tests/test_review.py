@@ -897,3 +897,123 @@ def test_missing_paths_and_base_names_both_ways_with_an_example(conn):
     assert "error" in result
     assert "`paths`" in result["error"] and "`base`" in result["error"]
     assert "paths=[" in result["suggestion"] and "base='main'" in result["suggestion"]
+
+
+# --- scoped hotspots, test files, package-info -------------------------------
+
+def _scoped_repo(repo):
+    """`repo` plus a second directory `svc/` of three files."""
+    svc = repo / "svc"
+    svc.mkdir()
+    for name in ("a", "b", "c"):
+        (svc / f"{name}.py").write_text(f"from pkg.core import core_0\n\n\n{_body(name)}", encoding="utf-8")
+    return repo
+
+
+def test_path_ranks_only_files_under_it_with_their_repo_wide_scores(conn, repo):
+    _scoped_repo(repo)
+    _baseline(conn, repo)
+    whole = {r["path"]: r for r in hotspots(conn, project=str(repo), limit=100)["hotspots"]}
+
+    scoped = hotspots(conn, project=str(repo), limit=100, path="svc")
+
+    assert {r["path"] for r in scoped["hotspots"]} == {"svc/a.py", "svc/b.py", "svc/c.py"}
+    assert scoped["path"] == "svc" and scoped["files_in_path"] == 3
+    assert scoped["files"] == 14, "files stays the project total"
+    for row in scoped["hotspots"]:
+        assert row["score"] == whole[row["path"]]["score"], "a scope must not rescale scores"
+
+
+@pytest.mark.parametrize("spelling", ["svc/", "./svc", "svc//"])
+def test_path_spellings_that_mean_the_same_directory(conn, repo, spelling):
+    _scoped_repo(repo)
+    _baseline(conn, repo)
+
+    assert hotspots(conn, project=str(repo), path=spelling)["files_in_path"] == 3
+
+
+def test_path_accepts_an_absolute_path_under_the_root(conn, repo):
+    _scoped_repo(repo)
+    _baseline(conn, repo)
+
+    assert hotspots(conn, project=str(repo), path=str(repo / "svc"))["files_in_path"] == 3
+
+
+def test_path_is_a_directory_prefix_not_a_string_prefix(conn, repo):
+    _scoped_repo(repo)
+    (repo / "svc2").mkdir()
+    (repo / "svc2" / "x.py").write_text(_body("x"), encoding="utf-8")
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo), limit=100, path="svc")
+
+    assert all(r["path"].startswith("svc/") for r in result["hotspots"])
+
+
+def test_a_path_with_nothing_under_it_is_an_error_that_says_what_path_means(conn, repo):
+    _baseline(conn, repo)
+
+    nothing = hotspots(conn, project=str(repo), path="nope")
+    assert "error" in nothing and "relative to the project root" in nothing["suggestion"]
+    assert "error" in hotspots(conn, project=str(repo), path="../outside")
+    assert "error" in hotspots(conn, project=str(repo), path="/somewhere/else")
+
+
+def _add_tests_and_package_info(repo):
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_core.py").write_text(_body("t"), encoding="utf-8")
+    (repo / "pkg" / "util_test.py").write_text(_body("u"), encoding="utf-8")
+    (repo / "pkg" / "package-info.java").write_text("package pkg;\n", encoding="utf-8")
+    (repo / "src" / "test" / "java").mkdir(parents=True)
+    (repo / "src" / "test" / "java" / "FooTest.java").write_text("class FooTest {}\n", encoding="utf-8")
+    (repo / "src" / "main" / "java").mkdir(parents=True)
+    (repo / "src" / "main" / "java" / "Foo.java").write_text("class Foo {}\n", encoding="utf-8")
+    return {"tests/test_core.py", "pkg/util_test.py", "src/test/java/FooTest.java"}
+
+
+def test_test_files_and_package_info_are_left_out_and_counted(conn, repo):
+    (repo / "src").mkdir()
+    tests = _add_tests_and_package_info(repo)
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo), limit=100)
+
+    paths = {r["path"] for r in result["hotspots"]}
+    assert not paths & tests and "pkg/package-info.java" not in paths
+    assert "src/main/java/Foo.java" in paths
+    assert result["excluded_tests"] == len(tests)
+    assert result["excluded_generated"] == 1, "package-info.java counts with the non-code files"
+
+
+def test_include_tests_and_include_generated_bring_them_back(conn, repo):
+    (repo / "src").mkdir()
+    tests = _add_tests_and_package_info(repo)
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo), limit=100, include_tests=True, include_generated=True)
+
+    paths = {r["path"] for r in result["hotspots"]}
+    assert tests <= paths and "pkg/package-info.java" in paths
+    assert result["excluded_tests"] == 0 and result["excluded_generated"] == 0
+
+
+@pytest.mark.parametrize(
+    "path, is_test",
+    [
+        ("/r/tests/a.py", True),
+        ("/r/web/__tests__/a.js", True),
+        ("/r/src/test/java/A.java", True),
+        ("/r/a/test_x.py", True),
+        ("/r/a/x_test.go", True),
+        ("/r/a/OwnerControllerTests.java", True),
+        ("/r/a/FooIT.java", True),
+        ("/r/a/x.spec.ts", True),
+        ("/r/django/test/utils.py", False),  # a library's own `test` package
+        ("/r/a/latest.py", False),
+        ("/r/a/Contest.java", False),
+        ("/r/a/attests.py", False),
+        ("/elsewhere/tests/x.py", False),  # above the root, not below it
+    ],
+)
+def test_is_test_looks_at_directories_below_the_root_and_at_file_names(path, is_test):
+    assert review_module._is_test(path, "/r") is is_test

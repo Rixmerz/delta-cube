@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -765,6 +766,50 @@ def _is_generated(path: str, root: str | None) -> bool:
     return any(part in GENERATED_DIRS for part in Path(rel).parts[:-1])
 
 
+#: Directories that hold tests. `test` alone is not listed: it is also a
+#: library's own package (`django/test`); the Maven/Gradle `src/test` pair is
+#: handled in `_is_test`.
+TEST_DIRS = frozenset({"tests", "__tests__"})
+
+_TEST_NAME = re.compile(
+    r"^(test_.*\.py|.*_test\.py|conftest\.py|.*_test\.go|.*(Test|Tests|IT)\.java"
+    r"|.*\.(test|spec)\.(js|jsx|ts|tsx))$"
+)
+
+
+def _is_test(path: str, root: str | None) -> bool:
+    """True for a test file: a test directory below the root, or a test file name."""
+    rel = _rel(path, root)
+    if rel == path and root:  # not under the root
+        return False
+    parts = Path(rel).parts
+    if any(part in TEST_DIRS for part in parts[:-1]):
+        return True
+    if any(a == "src" and b == "test" for a, b in zip(parts, parts[1:-1])):
+        return True
+    return bool(_TEST_NAME.match(parts[-1]))
+
+
+def _is_package_info(path: str) -> bool:
+    """`package-info.java` holds a package's docs and annotations, not code."""
+    return Path(path).name == "package-info.java"
+
+
+def _scope_prefix(path: str, root: str) -> tuple[str | None, str | None]:
+    """`path` as a directory prefix relative to the root (``a/b``), or an error message."""
+    raw = path.strip().replace("\\", "/")
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        try:
+            candidate = candidate.relative_to(root)
+        except ValueError:
+            return None, f"path {path!r} is not under the project root {root}"
+    parts = [p for p in candidate.as_posix().split("/") if p not in ("", ".")]
+    if ".." in parts:
+        return None, "path must not contain '..'"
+    return "/".join(parts), None
+
+
 def _as_utc(stamp: str | None) -> datetime | None:
     """Parse a stored timestamp. A naive one is local time — see the contract."""
     if not stamp:
@@ -783,6 +828,8 @@ def hotspots(
     churn: bool = False,
     refresh: bool = False,
     include_generated: bool = False,
+    path: str | None = None,
+    include_tests: bool = False,
 ) -> dict[str, Any]:
     """Rank a project's files by importance and condition, from the snapshot.
 
@@ -845,10 +892,38 @@ def hotspots(
     smells_at = smells_computed_at(conn)
     total_files = len(rows)
     excluded = 0
+    excluded_tests = 0
     if not include_generated:
-        kept = [r for r in rows if not _is_generated(r["file_path"], root)]
+        kept = [
+            r
+            for r in rows
+            if not _is_generated(r["file_path"], root) and not _is_package_info(r["file_path"])
+        ]
         excluded = len(rows) - len(kept)
         rows = kept
+    if not include_tests:
+        kept = [r for r in rows if not _is_test(r["file_path"], root)]
+        excluded_tests = len(rows) - len(kept)
+        rows = kept
+
+    # Scores are normalised over the whole project, then the scope picks rows:
+    # a scoped score is the number the repo-wide ranking would have shown.
+    project_rows = rows
+    prefix = None
+    if path is not None:
+        prefix, problem = _scope_prefix(path, root)  # type: ignore[arg-type]
+        if problem:
+            return _error(f"Invalid path: {problem}", "Pass a directory relative to the project root, e.g. 'src/api'.")
+        if prefix:
+            rows = [r for r in rows if _rel(r["file_path"], root).startswith(prefix + "/")]
+            if not rows:
+                return _error(
+                    f"No ranked file under {prefix!r} in {root}.",
+                    "path is a directory relative to the project root, e.g. 'src/api'; "
+                    "tests and generated directories are left out unless include_tests / "
+                    "include_generated is set.",
+                    files=total_files,
+                )
 
     missing = []
     if not any(r["debt_computed_at"] for r in rows):
@@ -872,7 +947,14 @@ def hotspots(
 
     smells_time = _as_utc(smells_at)
     scored = [r for r in rows if r["debt_computed_at"] and r["centrality_computed_at"]]
-    max_pagerank = max((r["pagerank"] or 0.0 for r in scored), default=0.0)
+    max_pagerank = max(
+        (
+            r["pagerank"] or 0.0
+            for r in project_rows
+            if r["debt_computed_at"] and r["centrality_computed_at"]
+        ),
+        default=0.0,
+    )
 
     oldest: datetime | None = None
     stale = len(rows) - len(scored)
@@ -914,8 +996,8 @@ def hotspots(
     if churn:
         from delta_cube.cube.features.temporal import extract_temporal_features
 
-        # One `git log --follow` per file, so only the files that could reach
-        # the answer are asked about.
+        # Churn is read from one `git log` per repository, but only the files that
+        # could reach the answer are scored with it.
         churn_pool = min(len(candidates), max(3 * limit, 30))
         for _row, _smells, components in candidates[:churn_pool]:
             try:
@@ -952,10 +1034,14 @@ def hotspots(
         "project": root,
         "files": total_files,
         "excluded_generated": excluded,
+        "excluded_tests": excluded_tests,
         "computed_at": oldest.isoformat(timespec="seconds") if oldest else None,
         "age_s": int((datetime.now(timezone.utc) - oldest).total_seconds()) if oldest else None,
         "fresh": stale == 0,
     }
+    if prefix:
+        payload["path"] = prefix
+        payload["files_in_path"] = len(rows)
     if stale:
         payload["stale_files"] = stale
         payload["suggestion"] = f"cube_hotspots(project='{root}', refresh=True)"

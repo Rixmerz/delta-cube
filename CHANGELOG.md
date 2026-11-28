@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- `cube_hotspots(path="django/forms")` ranks only the files under that
+  directory (relative to the project root; an absolute path under it is
+  accepted). Scores are the whole-project ones, so a file keeps its score
+  whatever the scope; the result carries `path` and `files_in_path`. A scope
+  with nothing under it is an error that says what `path` means.
+- `cube_hotspots` leaves test files out by default (`excluded_tests`):
+  `tests` / `__tests__` directories, Maven `src/test`, `test_*.py`,
+  `*_test.py|go`, `*Test|Tests|IT.java`, `*.test|spec.js|ts`. `include_tests=True`
+  ranks them. `package-info.java` joins the generated/non-code exclusions
+  (`include_generated=True` ranks it).
+
 ### Performance
 
 Django 5.1.4 (2,904 indexed files), unindexed project, 4 cores: the first
