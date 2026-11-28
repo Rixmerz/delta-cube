@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `circular_dependency` smells no longer depend on indexing order. They were
+  found by a depth-first traversal and stored against whichever file it reached
+  first, so two indexes of one tree disagreed and `cube_review_changes` could
+  report "worse" for a comment-only edit. A cycle is now the set of files in it,
+  read from the edge list, and is stored once against its canonical member (the
+  smallest path), with `metrics.paths` naming every member. One smell per cycle
+  as before, so a file's smell count and debt rule are unchanged. The traversal
+  also missed some mutual imports (Django: 41 found, 51 now, identical across
+  shuffled indexes) and reported a file importing itself; the latter is gone.
+  Debt of files in the newly found cycles rises accordingly.
+
 ### Added
 
 - `cube_hotspots(path="django/forms")` ranks only the files under that

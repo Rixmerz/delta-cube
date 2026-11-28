@@ -310,10 +310,10 @@ def _assign_smells(
     """Give each smell to at most one reviewed file.
 
     A smell belongs to the file it is stored against. A circular dependency is
-    the exception: the detector stores the pair once, against whichever file
-    its traversal reached first, so the file that *introduced* the cycle may be
-    the other one. Its ``metrics.files`` names both, so a reviewed file named
-    there owns it too. Files with a baseline (`prefer`) are tried first, so a
+    the exception: the detector stores the pair once, against its canonical
+    member (smallest path), so the file that *introduced* the cycle may be the
+    other one. Its ``metrics.paths`` names both, so a reviewed file named there
+    owns it too (``metrics.files``, basenames, in snapshots that predate it). Files with a baseline (`prefer`) are tried first, so a
     cycle between an existing file and a brand-new one is compared rather than
     reported as an absolute number.
     """
@@ -329,8 +329,13 @@ def _assign_smells(
             continue
         candidates: list[str] = [owner] if owner in by_path else []
         if smell.get("type") == "circular_dependency":
-            for name in (smell.get("metrics") or {}).get("files") or []:
-                candidates.extend(by_name.get(str(name), []))
+            metrics = smell.get("metrics") or {}
+            named = [str(p) for p in metrics.get("paths") or [] if p in by_path]
+            if named:  # exact members, so equal basenames cannot mix files up
+                candidates.extend(named)
+            else:  # snapshots stored before `paths` existed
+                for name in metrics.get("files") or []:
+                    candidates.extend(by_name.get(str(name), []))
         if not candidates:
             continue
         candidates.sort(key=lambda p: p not in prefer)
