@@ -10,6 +10,7 @@ All tools are organized in the tools/ subpackage:
 - tools/deltas.py: Delta and tension tools
 - tools/search.py: Advanced search tools
 - tools/analysis.py: Analysis tools (smells, clustering, debt, etc.)
+- tools/review.py: One-call answers (cube_review_changes, cube_hotspots)
 - tools/visualizations.py: HTML visualization generators
 """
 

@@ -197,6 +197,47 @@ class TechnicalDebtCalculator:
 
         return self._calculate_file_debt(row)
 
+    def calculate_for_files(
+        self,
+        file_paths: list[str],
+        smells: list[dict[str, Any]] | None = None,
+    ) -> list[FileDebt]:
+        """
+        Calculate debt for a chosen set of files, with the shared passes run once.
+
+        `calculate_for_file` reruns the clone and smell passes on every call,
+        so asking it about five files costs five of each. The inputs are still
+        whole-database (a file's duplication and smell debt depend on every
+        other file); only the per-file formula is restricted to `file_paths`.
+
+        Args:
+            file_paths: Absolute paths, as stored in ``code_points.file_path``.
+            smells: The result of a smell pass that has already run against
+                the current index (``detect_code_smells``). Passing it skips a
+                second, identical pass; None runs one here.
+
+        Returns:
+            One FileDebt per path that is indexed. Unindexed paths are omitted.
+        """
+        self._calculate_clone_counts()
+        if smells is None:
+            self._calculate_smell_counts()
+        else:
+            for smell in smells:
+                path = smell.get("file_path")
+                if path:
+                    self.file_smells[path] = self.file_smells.get(path, 0) + 1
+        self._calculate_tension_counts()
+
+        debts = []
+        for file_path in file_paths:
+            row = self.conn.execute(
+                "SELECT * FROM code_points WHERE file_path = ?", (file_path,)
+            ).fetchone()
+            if row:
+                debts.append(self._calculate_file_debt(row))
+        return debts
+
     def _calculate_file_debts(self) -> list[FileDebt]:
         """Calculate debt for all files."""
         cursor = self.conn.execute("SELECT * FROM code_points")
@@ -406,3 +447,31 @@ def calculate_file_debt(conn: sqlite3.Connection, file_path: str) -> dict[str, A
         return {"error": f"File not found: {file_path}"}
 
     return result.to_dict()
+
+
+def calculate_files_debt(
+    conn: sqlite3.Connection,
+    file_paths: list[str],
+    smells: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Calculate and persist technical debt for a chosen set of files.
+
+    The per-file counterpart of `calculate_technical_debt`: same formula, same
+    whole-database inputs, but only `file_paths` are scored and only their
+    ``file_metrics`` rows are rewritten. Every other row keeps the
+    ``debt_computed_at`` of the pass that wrote it, which is what that column
+    is for — a row this call did not recompute does not claim it was.
+
+    Args:
+        conn: Database connection.
+        file_paths: Absolute paths to score.
+        smells: Optional result of a smell pass already run on this index.
+
+    Returns:
+        One debt dictionary per indexed path.
+    """
+    calculator = TechnicalDebtCalculator(conn)
+    debts = [d.to_dict() for d in calculator.calculate_for_files(file_paths, smells=smells)]
+    store_file_debt(conn, debts)
+    return debts

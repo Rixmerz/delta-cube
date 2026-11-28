@@ -31,7 +31,15 @@ def register_delta_tools(mcp):
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
-            return convert_numpy_types(cube.reindex_file(path))
+            result = cube.reindex_file(path)
+            # The point moved; its imports may have too. Without this an import
+            # added since the last directory index is not an edge, and a new
+            # cycle or a new dependent stays invisible to every graph tool.
+            try:
+                result["contracts"] = cube.refresh_contracts_for_file(path)
+            except (OSError, ValueError) as e:
+                result["contracts"] = {"error": f"{type(e).__name__}: {e}"}
+            return convert_numpy_types(result)
 
     @mcp.tool()
     def cube_analyze_impact(path: str) -> dict[str, Any]:

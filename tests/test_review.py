@@ -1,0 +1,773 @@
+"""Two questions, one call each — and the answer has to mean what it says.
+
+`cube_review_changes` is a gate: an agent reads `verdict` and moves on. The
+ways a gate like that goes wrong are all quiet. It says `ok` because there was
+nothing to compare against. It says `ok` because the import that closed a cycle
+was never turned into an edge. It says `worse` about a smell that was there all
+along. It answers correctly and then leaves the stored snapshot describing a
+tree that no longer exists, so the next reader is the one who is lied to.
+
+`cube_hotspots` has the opposite failure available: being helpful by running a
+multi-minute analysis nobody asked for, or ranking from a snapshot without
+saying how old it is.
+"""
+
+import json
+import shutil
+import sqlite3
+import subprocess
+
+import pytest
+
+from delta_cube.cube import review as review_module
+from delta_cube.cube.cube import DeltaCodeCube
+from delta_cube.cube.review import (
+    _diff_smells,
+    changed_files_since,
+    hotspots,
+    review_changes,
+    validate_base,
+)
+from delta_cube.db.analysis_store import (
+    SMELLS_COMPUTED_AT,
+    get_meta,
+    smells_computed_at,
+    store_smells,
+)
+from delta_cube.db.projects import clear_cache
+from delta_cube.db.schema import SCHEMA_SQL, SNAPSHOT_CONTRACT_VERSION
+
+
+def _dict_factory(cursor: sqlite3.Cursor, row: tuple) -> dict:
+    return {col[0]: row[i] for i, col in enumerate(cursor.description)}
+
+
+@pytest.fixture
+def conn() -> sqlite3.Connection:
+    c = sqlite3.connect(":memory:")
+    c.row_factory = _dict_factory
+    # On, as in production: the contract refresh is only correct because of
+    # what a cascade does, so the tests have to run with cascades.
+    c.execute("PRAGMA foreign_keys = ON")
+    c.executescript(SCHEMA_SQL)
+    return c
+
+
+@pytest.fixture(autouse=True)
+def _fresh_project_cache():
+    clear_cache()
+    yield
+    clear_cache()
+
+
+def _body(name: str, functions: int = 2) -> str:
+    return "\n\n".join(
+        f"def {name}_{i}(value):\n    total = value + {i}\n    return total * 2\n"
+        for i in range(functions)
+    )
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A package with one shared module and nine files importing it.
+
+    Nine, because the god-file detector needs eight dependents before it looks
+    at size at all — the shape has to be one a single edit can tip over.
+    """
+    root = tmp_path / "repo"
+    (root / ".git").mkdir(parents=True)
+    pkg = root / "pkg"
+    pkg.mkdir()
+    (pkg / "core.py").write_text(_body("core"), encoding="utf-8")
+    for i in range(9):
+        (pkg / f"user{i}.py").write_text(
+            f"from pkg.core import core_0\n\n\n{_body(f'user{i}')}", encoding="utf-8"
+        )
+    (pkg / "leaf.py").write_text(
+        f"from pkg.user0 import user0_0\n\n\n{_body('leaf')}", encoding="utf-8"
+    )
+    return root.resolve()
+
+
+def _baseline(conn, repo) -> None:
+    """Index the project and store a full snapshot, as an agent would."""
+    DeltaCodeCube(conn).index_directory(str(repo))
+    result = hotspots(conn, project=str(repo), refresh=True)
+    assert "error" not in result, result
+
+
+def _all_files(repo) -> list[str]:
+    return sorted(str(p) for p in (repo / "pkg").glob("*.py"))
+
+
+# --- the verdict: unknown is not ok ----------------------------------------
+
+def test_an_indexed_project_with_no_snapshot_is_unknown_not_ok(conn, repo):
+    """The file is indexed, nothing changed, and there are no findings — which
+    is exactly what a clean result looks like. It is not one: no analysis ever
+    ran, so there is nothing the absence of findings is measured against."""
+    DeltaCodeCube(conn).index_directory(str(repo))
+
+    result = review_changes(conn, paths=[str(repo / "pkg" / "core.py")])
+
+    assert result["verdict"] == "unknown"
+    assert "no smell snapshot" in result["reason"]
+    assert result["baseline_at"] is None
+    assert "refresh=True" in result["suggestion"]
+
+
+def test_a_project_that_was_never_indexed_is_unknown(conn, repo):
+    result = review_changes(conn, paths=[str(repo / "pkg" / "core.py")])
+
+    assert result["verdict"] == "unknown"
+    assert "not indexed" in result["reason"]
+    assert result["counts"]["new"] == 1
+    assert "cube_index_directory" in result["suggestion"]
+
+
+def test_an_empty_smell_snapshot_is_a_snapshot(conn):
+    """A pass that found nothing has to be told apart from a pass that never
+    ran, or every clean project reads as `unknown` forever."""
+    assert smells_computed_at(conn) is None
+    store_smells(conn, [])
+    assert get_meta(conn, SMELLS_COMPUTED_AT)
+    assert smells_computed_at(conn) is not None
+
+
+def test_a_database_analysed_before_the_marker_existed_still_has_a_baseline(conn):
+    store_smells(conn, [{"file_path": "/p/a.py", "type": "orphan", "severity": "medium"}])
+    conn.execute("DELETE FROM snapshot_meta WHERE key = ?", (SMELLS_COMPUTED_AT,))
+    assert smells_computed_at(conn) is not None
+
+
+# --- the verdict: ok --------------------------------------------------------
+
+def test_an_untouched_project_stays_ok(conn, repo):
+    _baseline(conn, repo)
+
+    result = review_changes(conn, paths=_all_files(repo))
+
+    assert result["verdict"] == "ok", result
+    counts = result["counts"]
+    assert counts["files"] == counts["compared"] == counts["unchanged"] == 11
+    assert counts["smells_new"] == counts["tensions_new"] == counts["grade_drops"] == 0
+    assert not [f for f in result["findings"] if f.get("worse")]
+
+
+def test_reviewing_twice_gives_the_same_answer(conn, repo):
+    """The first call rewrites the snapshot the second one reads as `before`."""
+    _baseline(conn, repo)
+    first = review_changes(conn, paths=_all_files(repo))
+    second = review_changes(conn, paths=_all_files(repo))
+    assert first["verdict"] == second["verdict"] == "ok"
+    assert first["counts"] == second["counts"]
+
+
+def test_a_change_touching_only_unindexable_files_is_ok_and_says_why(conn, repo):
+    _baseline(conn, repo)
+    (repo / "README.md").write_text("# hi\n", encoding="utf-8")
+
+    result = review_changes(conn, paths=["README.md", "pkg/gone.py"], project=str(repo))
+
+    assert result["verdict"] == "ok"
+    assert result["reason"] == "no indexable file changed"
+    assert result["skipped"] == {"not_indexable": 1, "missing": 1}
+
+
+def test_a_new_clean_file_is_reported_with_absolute_numbers(conn, repo):
+    _baseline(conn, repo)
+    new = repo / "pkg" / "extra.py"
+    new.write_text(f"from pkg.core import core_0\n\n\n{_body('extra')}", encoding="utf-8")
+
+    result = review_changes(conn, paths=[str(new)])
+
+    assert result["verdict"] == "ok", result
+    assert result["counts"]["new"] == 1 and result["counts"]["compared"] == 0
+    (finding,) = result["findings"]
+    assert finding["kind"] == "new" and finding["file"] == "pkg/extra.py"
+    assert isinstance(finding["debt"], float) and finding["grade"] in "ABCDF"
+    assert "before" not in finding, "a file with no past has no delta to report"
+
+
+# --- the verdict: worse -----------------------------------------------------
+
+def test_turning_a_shared_module_into_a_god_file_is_worse(conn, repo):
+    _baseline(conn, repo)
+    core = repo / "pkg" / "core.py"
+    core.write_text(_body("core", functions=160), encoding="utf-8")
+    assert len(core.read_text(encoding="utf-8").splitlines()) >= 500
+
+    result = review_changes(conn, paths=[str(core)])
+
+    assert result["verdict"] == "worse", result
+    assert result["counts"]["smells_new"] >= 1
+    top = result["findings"][0]
+    assert top["file"] == "pkg/core.py"
+    assert top["kind"] == "smell_new" and top["severity"] in ("high", "critical")
+    assert top["detail"].startswith("god_file") and top["worse"] is True
+
+
+def test_closing_an_import_cycle_is_worse(conn, repo):
+    """The edit is one import line. `reindex_file` alone moves the point and
+    leaves the contracts as the last directory index found them, so the new
+    edge would not exist and the cycle could not be seen."""
+    _baseline(conn, repo)
+    user0 = repo / "pkg" / "user0.py"
+    user0.write_text(
+        f"from pkg.core import core_0\nfrom pkg.leaf import leaf_0\n\n\n{_body('user0')}",
+        encoding="utf-8",
+    )
+
+    result = review_changes(conn, paths=[str(user0)])
+
+    assert result["verdict"] == "worse", result
+    cycles = [
+        f for f in result["findings"] if f.get("detail", "").startswith("circular_dependency")
+    ]
+    assert len(cycles) == 1 and cycles[0]["file"] == "pkg/user0.py"
+    assert cycles[0]["severity"] == "high" and cycles[0]["worse"] is True
+
+
+def test_breaking_the_cycle_again_reports_it_resolved(conn, repo):
+    _baseline(conn, repo)
+    user0 = repo / "pkg" / "user0.py"
+    original = user0.read_text(encoding="utf-8")
+    user0.write_text("from pkg.leaf import leaf_0\n" + original, encoding="utf-8")
+    assert review_changes(conn, paths=[str(user0)])["verdict"] == "worse"
+
+    user0.write_text(original, encoding="utf-8")
+    result = review_changes(conn, paths=[str(user0)])
+
+    assert result["verdict"] == "ok", result
+    assert result["counts"]["smells_resolved"] == 1
+    assert any(f["kind"] == "smell_resolved" for f in result["findings"])
+
+
+def test_a_tension_opened_by_the_reindex_is_worse(conn, repo, monkeypatch):
+    """Whether a real edit crosses the adaptive threshold is `tension.py`'s
+    business and has its own tests; what is pinned here is that a tension the
+    reindex reports reaches the verdict."""
+    _baseline(conn, repo)
+    real = DeltaCodeCube.reindex_file
+
+    def reindex_with_a_tension(self, path):
+        result = real(self, path)
+        result["tensions"] = [
+            {"id": "t1", "caller_name": "user3.py", "tension_percent": 0.4, "severity": "high"}
+        ]
+        return result
+
+    monkeypatch.setattr(DeltaCodeCube, "reindex_file", reindex_with_a_tension)
+
+    result = review_changes(conn, paths=[str(repo / "pkg" / "core.py")])
+
+    assert result["verdict"] == "worse"
+    assert result["counts"]["tensions_new"] == 1
+    assert result["findings"][0]["kind"] == "tension_new"
+    assert "user3.py" in result["findings"][0]["detail"]
+
+
+def test_a_debt_grade_drop_is_worse_and_a_rise_within_the_grade_is_not(conn, repo):
+    _baseline(conn, repo)
+    core = str(repo / "pkg" / "core.py")
+    now = conn.execute(
+        "SELECT debt_score, debt_grade FROM file_metrics WHERE file_path = ?", (core,)
+    ).fetchone()
+    assert now["debt_score"] > 1, "fixture has no debt to compare"
+
+    # Same grade, lower stored score: debt went up, the grade did not move.
+    conn.execute(
+        "UPDATE file_metrics SET debt_score = debt_score - 1 WHERE file_path = ?", (core,)
+    )
+    rose = review_changes(conn, paths=[core])
+    assert rose["verdict"] == "ok", rose
+    assert rose["counts"]["debt_up"] == 1 and rose["counts"]["grade_drops"] == 0
+
+    # Pretend the stored grade was better than what the file scores now.
+    assert now["debt_grade"] != "A", "fixture scores A; there is no better grade to drop from"
+    conn.execute(
+        "UPDATE file_metrics SET debt_score = 5.0, debt_grade = 'A' WHERE file_path = ?", (core,)
+    )
+    dropped = review_changes(conn, paths=[core])
+    assert dropped["verdict"] == "worse"
+    assert dropped["counts"]["grade_drops"] == 1
+    finding = next(f for f in dropped["findings"] if f["kind"] == "debt")
+    assert finding["before"] == 5.0 and finding["grade"] == f"A→{now['debt_grade']}"
+    assert finding["worse"] is True
+
+
+def test_smells_are_paired_by_type_and_severity():
+    def smell(kind, severity):
+        return {"type": kind, "severity": severity, "description": kind}
+
+    diff = _diff_smells(
+        before=[smell("god_file", "high"), smell("orphan", "medium")],
+        after=[smell("god_file", "critical"), smell("hub_overload", "medium")],
+    )
+    assert [(o["severity"], n["severity"]) for o, n in diff["escalated"]] == [("high", "critical")]
+    assert [s["type"] for s in diff["new"]] == ["hub_overload"]
+    assert [s["type"] for s in diff["resolved"]] == ["orphan"]
+
+
+def test_a_pre_existing_smell_is_not_reported_as_new(conn, repo):
+    """`lonely.py` imports nothing and is imported by nothing, so it is an
+    orphan before and after: present both times, mentioned neither time."""
+    (repo / "pkg" / "lonely.py").write_text(_body("lonely"), encoding="utf-8")
+    _baseline(conn, repo)
+    lonely = str(repo / "pkg" / "lonely.py")
+    assert conn.execute(
+        "SELECT 1 FROM code_smells WHERE file_path = ? AND smell_type = 'orphan'", (lonely,)
+    ).fetchone(), "fixture: expected an orphan to exist before the review"
+
+    result = review_changes(conn, paths=[lonely])
+
+    assert result["verdict"] == "ok"
+    assert result["counts"]["smells_new"] == 0 and result["findings"] == []
+
+
+# --- arguments --------------------------------------------------------------
+
+def test_exactly_one_of_paths_and_base_is_required(conn, repo):
+    assert "error" in review_changes(conn)
+    assert "error" in review_changes(conn, paths=["a.py"], base="main", project=str(repo))
+
+
+def test_a_relative_path_without_a_project_is_refused_not_guessed(conn):
+    """It would resolve against the server's working directory, which is not
+    the tree being reviewed."""
+    result = review_changes(conn, paths=["pkg/core.py"])
+    assert "error" in result and "project" in result["suggestion"]
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    ["-x", "--output=/tmp/owned", "--upload-pack=touch /tmp/owned", "-", "", " main",
+     "ma in", "main\n", "main\x00", "a" * 300],
+)
+def test_base_that_could_be_read_as_an_option_never_reaches_git(conn, repo, monkeypatch, hostile):
+    def no_git(*args, **kwargs):
+        raise AssertionError(f"git was run with a refused base: {args}")
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+
+    assert validate_base(hostile) is not None
+    assert changed_files_since(str(repo), hostile)[1] is not None
+    result = review_changes(conn, base=hostile, project=str(repo))
+    assert result["error"].startswith("Invalid base")
+    assert "verdict" not in result
+
+
+def test_git_is_called_with_an_argument_list_and_end_of_options(repo, monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        out = str(repo) if "--show-toplevel" in argv else ""
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    changed_files_since(str(repo), "main")
+
+    assert calls
+    for argv, kwargs in calls:
+        assert isinstance(argv, list) and not kwargs.get("shell")
+        for i, arg in enumerate(argv):
+            if arg.startswith("main"):
+                assert "--end-of-options" in argv[:i], argv
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+
+def _git(root, *args):
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+         "-c", "commit.gpgsign=false", *args],
+        check=True, capture_output=True,
+    )
+
+
+@needs_git
+def test_base_reviews_committed_modified_and_untracked_files(conn, repo):
+    shutil.rmtree(repo / ".git")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    _baseline(conn, repo)
+
+    _git(repo, "checkout", "-q", "-b", "work")
+    (repo / "pkg" / "user1.py").write_text(_body("user1", 3), encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "committed on the branch")
+    (repo / "pkg" / "user2.py").write_text(_body("user2", 3), encoding="utf-8")   # modified
+    (repo / "pkg" / "fresh.py").write_text(_body("fresh"), encoding="utf-8")       # untracked
+    (repo / "notes.md").write_text("x\n", encoding="utf-8")                        # not code
+    (repo / "pkg" / "user3.py").unlink()                                           # deleted
+
+    listed, problem = changed_files_since(str(repo), "main")
+    assert problem is None
+    assert {p[len(str(repo)) + 1:] for p in listed} == {
+        "pkg/user1.py", "pkg/user2.py", "pkg/fresh.py", "notes.md", "pkg/user3.py"
+    }
+
+    result = review_changes(conn, base="main", project=str(repo))
+
+    assert "error" not in result, result
+    assert result["counts"]["files"] == 3
+    assert result["counts"]["new"] == 1 and result["counts"]["compared"] == 2
+    assert result["skipped"] == {"not_indexable": 1, "missing": 1}
+
+
+@needs_git
+def test_a_base_that_is_not_a_commit_is_an_error_not_an_empty_review(conn, repo):
+    shutil.rmtree(repo / ".git")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+
+    result = review_changes(conn, base="no-such-branch", project=str(repo))
+
+    assert "not a commit" in result["error"]
+    assert "verdict" not in result, "an unreadable base must not read as nothing changed"
+
+
+# --- the payload is bounded -------------------------------------------------
+
+def test_limit_bounds_the_findings_and_never_the_counts(conn, repo):
+    _baseline(conn, repo)
+    for i in range(20):
+        (repo / "pkg" / f"added{i}.py").write_text(_body(f"added{i}"), encoding="utf-8")
+    added = [str(repo / "pkg" / f"added{i}.py") for i in range(20)]
+
+    small = review_changes(conn, paths=added, limit=3)
+    assert len(small["findings"]) == 3
+    assert small["truncated"] == 17
+    assert small["counts"]["new"] == 20 and small["counts"]["files"] == 20
+
+    for path in added:
+        conn.execute("DELETE FROM code_points WHERE file_path = ?", (path,))
+    none = review_changes(conn, paths=added, limit=0)
+    assert none["findings"] == [] and none["truncated"] == 20
+    assert none["counts"]["new"] == 20
+
+    # Twenty files reviewed; the payload is the size of three findings.
+    assert len(json.dumps(small)) < 1400
+    assert len(json.dumps(none)) < len(json.dumps(small))
+
+
+def test_a_typical_clean_review_fits_in_a_few_hundred_tokens(conn, repo):
+    _baseline(conn, repo)
+    result = review_changes(conn, paths=_all_files(repo)[:5])
+    assert result["verdict"] == "ok"
+    assert len(json.dumps(result)) < 1200   # ~300 tokens
+
+
+# --- what the review leaves behind ------------------------------------------
+
+def test_the_stored_snapshot_is_whole_after_a_review_of_one_file(conn, repo):
+    """The smell snapshot is replaced wholesale, so a review of one file has
+    to leave every file's smells current — and the debt it did not recompute
+    has to keep saying when it was computed."""
+    (repo / "pkg" / "lonely.py").write_text(_body("lonely"), encoding="utf-8")
+    _baseline(conn, repo)
+    conn.execute("UPDATE file_metrics SET debt_computed_at = '2001-01-01T00:00:00+00:00'")
+    conn.execute("UPDATE code_smells SET detected_at = '2001-01-01T00:00:00+00:00'")
+    before = conn.execute("SELECT COUNT(*) AS n FROM code_smells").fetchone()["n"]
+    assert before >= 1
+    core = str(repo / "pkg" / "core.py")
+
+    result = review_changes(conn, paths=[core])
+
+    assert result["scope"] == {
+        "smells": "database", "centrality": "database", "debt": "files", "indexed_files": 12
+    }
+    smells = conn.execute("SELECT file_path, detected_at FROM code_smells").fetchall()
+    assert len(smells) == before, "smells of files that were not reviewed were dropped"
+    assert all(not s["detected_at"].startswith("2001") for s in smells)
+
+    debt = {
+        r["file_path"]: r["debt_computed_at"]
+        for r in conn.execute("SELECT file_path, debt_computed_at FROM file_metrics")
+    }
+    assert not debt[core].startswith("2001")
+    others = [stamp for path, stamp in debt.items() if path != core]
+    assert others and all(stamp.startswith("2001") for stamp in others), (
+        "a row this call did not recompute must not claim it was"
+    )
+
+
+def test_refreshing_contracts_keeps_the_ones_that_still_hold(conn, repo):
+    """`save_contract` is INSERT OR REPLACE. Re-saving a contract that already
+    exists deletes the old row first, and the cascade takes its tensions and
+    its baseline with it."""
+    _baseline(conn, repo)
+    cube = DeltaCodeCube(conn)
+    leaf = str(repo / "pkg" / "leaf.py")
+    contract = conn.execute(
+        """
+        SELECT c.id FROM contracts c JOIN code_points cp ON cp.id = c.caller_id
+         WHERE cp.file_path = ?
+        """,
+        (leaf,),
+    ).fetchone()
+    assert contract, "fixture: leaf.py should import user0.py"
+    conn.execute("UPDATE contracts SET baseline_distance = 0.123 WHERE id = ?", (contract["id"],))
+    point = conn.execute("SELECT id FROM code_points WHERE file_path = ?", (leaf,)).fetchone()
+    conn.execute(
+        "INSERT INTO deltas (id, code_point_id, old_position, new_position, movement_magnitude,"
+        " lexical_change, structural_change, semantic_change, dominant_change)"
+        " VALUES ('d1', ?, '[]', '[]', 0.5, 0.5, 0, 0, 'lexical')",
+        (point["id"],),
+    )
+    conn.execute(
+        "INSERT INTO tensions (id, contract_id, delta_id, tension_magnitude) VALUES ('t1', ?, 'd1', 0.3)",
+        (contract["id"],),
+    )
+    conn.commit()
+
+    assert cube.refresh_contracts_for_file(leaf) == {"added": 0, "removed": 0}
+    kept = conn.execute("SELECT baseline_distance FROM contracts WHERE id = ?", (contract["id"],))
+    assert kept.fetchone()["baseline_distance"] == pytest.approx(0.123)
+    assert conn.execute("SELECT 1 FROM tensions WHERE id = 't1'").fetchone()
+
+    (repo / "pkg" / "leaf.py").write_text(
+        f"from pkg.core import core_0\n\n\n{_body('leaf')}", encoding="utf-8"
+    )
+    assert cube.refresh_contracts_for_file(leaf) == {"added": 1, "removed": 1}
+    assert not conn.execute("SELECT 1 FROM contracts WHERE id = ?", (contract["id"],)).fetchone()
+
+
+# --- hotspots ---------------------------------------------------------------
+
+def test_hotspots_without_a_snapshot_says_so_and_names_the_call(conn, repo, monkeypatch):
+    """It must not quietly run the analysis: on a large index that is minutes."""
+    DeltaCodeCube(conn).index_directory(str(repo))
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("hotspots ran an analysis without refresh=True")
+
+    monkeypatch.setattr("delta_cube.cube.smells.detect_code_smells", must_not_run)
+    monkeypatch.setattr("delta_cube.cube.debt.calculate_technical_debt", must_not_run)
+    monkeypatch.setattr("delta_cube.cube.graph.analyze_dependency_graph", must_not_run)
+
+    result = hotspots(conn, project=str(repo))
+
+    assert result["error"].startswith("No analysis snapshot")
+    assert result["missing"] == ["debt", "centrality", "smells"]
+    assert result["suggestion"] == f"cube_hotspots(project='{repo}', refresh=True)"
+    assert "hotspots" not in result
+
+
+def test_hotspots_on_an_unindexed_project_names_the_index_call(conn, repo):
+    result = hotspots(conn, project=str(repo))
+    assert result["error"].startswith("Project is not indexed")
+    assert f"cube_index_directory(path='{repo}')" in result["suggestion"]
+
+
+def test_hotspots_ranks_by_the_documented_score(conn, repo):
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo))
+
+    rows = result["hotspots"]
+    assert [r["score"] for r in rows] == sorted((r["score"] for r in rows), reverse=True)
+    assert rows[0]["path"] == "pkg/core.py", "nine files import it and it is not first"
+    assert rows[0]["in_degree"] == 9 and "central" in rows[0]["why"]
+    assert all(not r["path"].startswith("/") for r in rows)
+    assert result["files"] == 11 and result["fresh"] is True
+    assert result["computed_at"] and result["age_s"] >= 0
+
+    # The score is the documented formula over the returned components.
+    weights = review_module.HOTSPOT_WEIGHTS
+    top_rank = max(r["pagerank"] for r in rows)
+    for row in rows:
+        smell_part = 0.0
+        if row["smells"]:
+            for stored in conn.execute(
+                "SELECT severity FROM code_smells WHERE file_path = ?",
+                (str(repo / row["path"]),),
+            ):
+                smell_part += review_module.SMELL_WEIGHTS[stored["severity"]]
+        expected = 100 * (
+            weights["central"] * row["pagerank"] / top_rank
+            + weights["debt"] * row["debt"] / 100
+            + weights["smells"] * min(smell_part, 1.0)
+        )
+        assert row["score"] == pytest.approx(expected, abs=0.6)
+
+
+def test_a_smelly_file_outranks_an_equally_central_clean_one(conn, repo):
+    _baseline(conn, repo)
+    target = str(repo / "pkg" / "user7.py")
+    store_smells(
+        conn, [{"file_path": target, "type": "god_file", "severity": "critical",
+                "description": "x"}]
+    )
+
+    rows = hotspots(conn, project=str(repo))["hotspots"]
+
+    by_path = {r["path"]: r for r in rows}
+    assert by_path["pkg/user7.py"]["worst_smell"] == "god_file(critical)"
+    assert by_path["pkg/user7.py"]["score"] > by_path["pkg/user6.py"]["score"]
+    assert "smells" in by_path["pkg/user7.py"]["why"]
+
+
+def test_hotspots_limit_bounds_the_payload(conn, repo):
+    _baseline(conn, repo)
+    three = hotspots(conn, project=str(repo), limit=3)
+    assert len(three["hotspots"]) == 3
+    assert three["files"] == 11
+    assert len(json.dumps(three)) < 900
+    assert hotspots(conn, project=str(repo), limit=0)["hotspots"] == []
+
+
+def test_hotspots_says_when_files_were_indexed_after_the_snapshot(conn, repo):
+    _baseline(conn, repo)
+    conn.execute(
+        "UPDATE file_metrics SET debt_computed_at = '2001-01-01T00:00:00+00:00',"
+        " centrality_computed_at = '2001-01-01T00:00:00+00:00'"
+    )
+    (repo / "pkg" / "later.py").write_text(_body("later"), encoding="utf-8")
+    DeltaCodeCube(conn).index_file(str(repo / "pkg" / "later.py"))
+
+    result = hotspots(conn, project=str(repo))
+
+    assert result["fresh"] is False
+    assert result["stale_files"] == 12
+    assert result["computed_at"].startswith("2001")
+    assert result["age_s"] > 86400
+    assert "refresh=True" in result["suggestion"]
+    assert "pkg/later.py" not in {r["path"] for r in result["hotspots"]}, (
+        "a file with no metrics has no score to rank it by"
+    )
+
+    again = hotspots(conn, project=str(repo), refresh=True)
+    assert again["fresh"] is True and "stale_files" not in again
+    assert "refresh_ms" in again
+
+
+def test_churn_is_opt_in(conn, repo, monkeypatch):
+    """One `git log` per file is not something a default should do."""
+    _baseline(conn, repo)
+    asked = []
+
+    def fake_temporal(path):
+        asked.append(path)
+        return [0.0, 1.0 if path.endswith("user5.py") else 0.0, 0.0, 0.0, 0.0]
+
+    monkeypatch.setattr(
+        "delta_cube.cube.features.temporal.extract_temporal_features", fake_temporal
+    )
+
+    plain = hotspots(conn, project=str(repo))
+    assert asked == [] and "churn" not in plain["hotspots"][0]
+
+    with_churn = hotspots(conn, project=str(repo), churn=True)
+    assert len(asked) == 11 and with_churn["churn_pool"] == 11
+    by_path = {r["path"]: r for r in with_churn["hotspots"]}
+    assert by_path["pkg/user5.py"]["churn"] == 1.0
+    assert "churn" in by_path["pkg/user5.py"]["why"]
+    assert by_path["pkg/user5.py"]["score"] > by_path["pkg/user6.py"]["score"]
+
+
+def test_two_projects_and_no_project_argument_is_refused_not_guessed(conn, repo, tmp_path):
+    other = tmp_path / "other"
+    (other / ".git").mkdir(parents=True)
+    (other / "m.py").write_text(_body("m"), encoding="utf-8")
+    cube = DeltaCodeCube(conn)
+    cube.index_directory(str(repo))
+    cube.index_directory(str(other))
+
+    result = hotspots(conn)
+
+    assert "2 projects" in result["error"]
+    assert sorted(result["projects"]) == sorted([str(repo), str(other.resolve())])
+
+
+def test_one_project_needs_no_project_argument_and_others_do_not_leak_in(conn, repo, tmp_path):
+    _baseline(conn, repo)
+    assert hotspots(conn)["project"] == str(repo)
+
+    other = tmp_path / "other"
+    (other / ".git").mkdir(parents=True)
+    (other / "m.py").write_text(_body("m"), encoding="utf-8")
+    DeltaCodeCube(conn).index_directory(str(other))
+    hotspots(conn, project=str(other), refresh=True)
+
+    paths = {r["path"] for r in hotspots(conn, project=str(repo), limit=50)["hotspots"]}
+    assert "m.py" not in paths and len(paths) == 11
+
+
+# --- the read contract ------------------------------------------------------
+
+def test_the_database_says_which_contract_version_it_follows(conn):
+    assert get_meta(conn, "contract_version") == str(SNAPSHOT_CONTRACT_VERSION)
+    conn.executescript(SCHEMA_SQL)   # every start re-runs the schema
+    rows = conn.execute("SELECT * FROM snapshot_meta WHERE key = 'contract_version'").fetchall()
+    assert len(rows) == 1
+
+
+def test_both_tools_are_registered():
+    names = []
+
+    class Collector:
+        def tool(self):
+            def decorate(fn):
+                names.append(fn.__name__)
+                return fn
+            return decorate
+
+    from delta_cube.tools import register_all_tools
+
+    register_all_tools(Collector())
+    assert {"cube_review_changes", "cube_hotspots"} <= set(names)
+    assert len(names) == len(set(names))
+
+
+# --- cube_reindex keeps the graph current ------------------------------------
+
+def test_cube_reindex_turns_an_import_added_since_indexing_into_an_edge(repo, monkeypatch):
+    """It used to move the point and keep the imports the last directory index
+    found. The hook that runs after every edit calls this tool, so a cycle
+    closed by an edit never reached the graph until someone re-indexed
+    everything."""
+    import asyncio
+    from contextlib import contextmanager
+
+    from fastmcp import Client, FastMCP
+
+    from delta_cube.tools import deltas
+
+    # FastMCP runs a sync tool on a worker thread, so this connection has to
+    # be usable from one.
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.row_factory = _dict_factory
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA_SQL)
+    DeltaCodeCube(conn).index_directory(str(repo))
+
+    @contextmanager
+    def same_connection():
+        yield conn
+
+    monkeypatch.setattr(deltas, "get_connection", same_connection)
+    mcp = FastMCP("test")
+    deltas.register_delta_tools(mcp)
+
+    core = repo / "pkg" / "core.py"
+    core.write_text(f"from pkg.leaf import leaf_0\n\n\n{_body('core', 6)}", encoding="utf-8")
+
+    async def call():
+        async with Client(mcp) as client:
+            return (await client.call_tool("cube_reindex", {"path": str(core)})).data
+
+    result = asyncio.run(call())
+
+    assert result["contracts"] == {"added": 1, "removed": 0}, result
+    edges = conn.execute(
+        """SELECT COUNT(*) AS n FROM contracts c
+           JOIN code_points a ON a.id = c.caller_id
+           JOIN code_points b ON b.id = c.callee_id
+           WHERE a.file_path = ? AND b.file_path = ?""",
+        (str(core), str(repo / "pkg" / "leaf.py")),
+    ).fetchone()["n"]
+    assert edges == 1, "the new import must be an edge in the stored graph"

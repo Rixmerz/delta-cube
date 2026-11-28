@@ -694,6 +694,83 @@ class DeltaCodeCube:
 
         return contracts
 
+    def refresh_contracts_for_file(self, file_path: str) -> dict[str, int]:
+        """
+        Bring one file's outgoing contracts in line with the imports it has now.
+
+        `reindex_file` moves the point and leaves the contracts as the last
+        `index_directory` found them, so an import added since then is not an
+        edge in the graph and nothing downstream (centrality, circular
+        dependencies, hub overload) can see it.
+
+        Only the difference is written. A contract that still holds is left
+        alone on purpose: `save_contract` is INSERT OR REPLACE, and with
+        foreign keys on a replace deletes the old row first — taking the
+        contract's tensions with it by cascade and resetting its baseline to
+        today's distance, which would erase exactly the drift a tension
+        measures. A contract whose import is gone is deleted, and its tensions
+        go with it: they describe a dependency that no longer exists.
+
+        Candidate callees are the indexed files of the same project.
+
+        Args:
+            file_path: Path to an indexed file.
+
+        Returns:
+            ``{"added": n, "removed": n}``. Both 0 for a file that is not
+            indexed or cannot be read.
+        """
+        path = str(Path(file_path).resolve())
+        code_point = self._get_code_point_by_path(path)
+        if not code_point:
+            return {"added": 0, "removed": 0}
+
+        try:
+            content = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            logger.warning(f"Cannot refresh contracts for {path}: {e}")
+            return {"added": 0, "removed": 0}
+
+        project = project_root(path)
+        if project is None:
+            rows = self.conn.execute("SELECT * FROM code_points WHERE project IS NULL")
+        else:
+            rows = self.conn.execute("SELECT * FROM code_points WHERE project = ?", (project,))
+        peers = {row["id"]: self._row_to_code_point(row) for row in rows.fetchall()}
+        peers[code_point.id] = code_point
+        indexed_files = {cp.file_path: cp.id for cp in peers.values()}
+
+        # Raises DimensionMismatch if a peer was written by another build of
+        # the feature extractor; the caller decides what a partial answer is.
+        detected = {
+            c.id: c
+            for c in self.contract_detector.detect_contracts_for_file(
+                file_path=path,
+                content=content,
+                code_point_id=code_point.id,
+                indexed_files=indexed_files,
+                code_points=peers,
+            )
+        }
+        existing = {
+            row["id"]
+            for row in self.conn.execute(
+                "SELECT id FROM contracts WHERE caller_id = ? AND contract_type = 'import'",
+                (code_point.id,),
+            ).fetchall()
+        }
+
+        added = [c for cid, c in detected.items() if cid not in existing]
+        removed = [cid for cid in existing if cid not in detected]
+
+        if added:
+            self.contract_detector.save_contracts(added)
+        if removed:
+            self.conn.executemany("DELETE FROM contracts WHERE id = ?", [(c,) for c in removed])
+            self.conn.commit()
+
+        return {"added": len(added), "removed": len(removed)}
+
     def get_contracts(
         self,
         file_path: str | None = None,

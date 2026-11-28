@@ -1,5 +1,89 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `cube_reindex` now brings the file's contracts in line with its current
+  imports and reports what changed under `contracts`. It used to move the
+  point and keep the imports the last `cube_index_directory` found, so an
+  import added by an edit was never an edge: a cycle closed by that edit, or a
+  new dependent, stayed invisible to every graph tool until the whole
+  directory was indexed again.
+
+### Added — two questions, one call each
+
+An agent asking "did my change make this worse?" had to call `cube_reindex`,
+`cube_detect_smells`, `cube_get_debt` and `cube_get_tensions`, read four full
+payloads, and remember what the last three said before the edit. Asking "where
+do I look first?" took `cube_analyze_graph`, `cube_get_debt` and
+`cube_detect_smells` and a join done by hand.
+
+- `cube_review_changes(paths | base, project, limit)` reads the stored snapshot
+  for each changed file, reindexes it the way `cube_reindex` does, reruns the
+  analysis and returns only the differences, under a verdict:
+  **`worse`** for a new or escalated high/critical smell, a tension opened by
+  the reindex, or a debt grade drop; **`unknown`** when there was no earlier
+  snapshot to compare against (it is never reported as `ok`); **`ok`**
+  otherwise. `base` takes a git ref and reviews what the branch changed plus
+  the working tree; it reaches git as one element of an argument list after
+  `--end-of-options`, and a value starting with `-` is refused before git runs.
+- `cube_hotspots(project, limit, churn, refresh)` ranks a project's files by
+  `100 * (0.40*central + 0.30*debt + 0.30*smells)` from the stored snapshot and
+  says how old that snapshot is. With no snapshot it says so and names the call
+  that produces one; it runs the analysis only with `refresh=True`. Churn walks
+  git history, so it is opt-in and bounded to the top candidates.
+
+What each one costs is in the payload rather than implied. Smell detection has
+no per-file form — it is a pass over every indexed file in the database — so
+`cube_review_changes` runs the whole pass and replaces the whole snapshot,
+which leaves it current for every file rather than for the reviewed ones only.
+Debt is recomputed for the reviewed files alone; every other row keeps the
+`debt_computed_at` of the pass that wrote it. `scope` reports exactly that.
+
+### Added — contracts can follow a reindex (inside `cube_review_changes` only)
+
+`reindex_file` moves the point and leaves the contracts as the last
+`index_directory` found them. An import added since then did not exist in the
+graph, so the cycle it closed, or the dependent it added, was invisible to
+every analysis until the directory was indexed again.
+`DeltaCodeCube.refresh_contracts_for_file` writes the difference: new imports
+are inserted, removed ones deleted, and a contract that still holds is left
+untouched — re-saving it would `INSERT OR REPLACE`, and with foreign keys on
+that deletes the old row first, cascading away its tensions and resetting its
+baseline. `cube_review_changes` calls it for every file it reviews.
+**`cube_reindex` itself is unchanged and still does not refresh contracts.**
+
+### Added — an empty smell table can say whether it was ever filled
+
+`code_smells` with no rows meant either "the detector found nothing" or "the
+detector never ran", and nothing told them apart. Every smell pass now records
+`smells_computed_at` (and `smells_count`) in a new `snapshot_meta` table, in
+the same transaction as the replace. A database last analysed by an older build
+falls back to the newest `detected_at`.
+
+### Added — a read contract, and a version to check it against
+
+`docs/snapshot-contract.md` states what a tool reading the database directly
+may rely on: where the file is, which columns of `code_points`, `file_metrics`
+and `code_smells` are promised, which timestamps say how fresh a row is (two
+formats are in use — UTC with offset for the snapshot, naive local time for
+`code_points`), and what must not be assumed. `snapshot_meta.contract_version`
+is `1`; it is bumped only when a promise in that document changes. The table is
+created by the schema like every other, so an existing database gains it the
+next time a server opens it.
+
+### Added — per-file debt without a pass per file
+
+`calculate_files_debt(conn, paths, smells=None)` scores a chosen set of files
+with the shared clone, smell and tension inputs computed once, and accepts the
+result of a smell pass that has already run instead of running a second one.
+
+### Not changed
+
+No existing tool changed its signature or payload. No existing table or column
+changed. The version is not bumped by this entry.
+
 ## [0.4.0] — 2026-09-21
 
 ### Added — the analysis outlives the process that computed it

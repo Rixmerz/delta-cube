@@ -44,6 +44,11 @@ src/components/index-panel/
 - Types: `IndexStats`, `TensionInfo`, `DebtInfo`, `GradeDistribution`
 - Static HTML exports: `deltacodecube_architecture.html`, `_heatmap.html`, `_matrix.html`, `_timeline.html`
 
+### One-call answers (prefer these)
+- **After every edit**: `cube_review_changes(paths=[...])` — or `(base="main", project=<root>)` for a whole branch. Read `verdict`: `worse` means fix or justify before moving on, `unknown` means there was no baseline (follow `suggestion`), `ok` means carry on. It replaces `cube_reindex` + `cube_detect_smells` + `cube_get_debt` + `cube_get_tensions`.
+- **First contact with a repository**: `cube_hotspots(project=<root>)` — the ten files to read first. If it answers "No analysis snapshot", run the call in `suggestion` (`refresh=True`) once.
+- Reading the database without the server: `docs/snapshot-contract.md`.
+
 ## Boundaries
 - **Handles**: DCC process management, analysis execution, result visualization
 - **Delegates to @frontend**: Shared UI patterns
