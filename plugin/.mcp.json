@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "deltacodecube": {
+      "command": "uvx",
+      "args": [
+        "delta-cube@0.5.0"
+      ],
+      "env": {}
+    }
+  }
+}

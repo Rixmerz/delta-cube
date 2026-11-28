@@ -61,6 +61,14 @@ Add to your MCP client config (Claude Code, Cursor, etc.):
 }
 ```
 
+## Use as a Claude Code plugin
+
+The `plugin/` directory is a Claude Code plugin: it declares this server
+(`uvx delta-cube@<version>`, pinned to the package version) and ships a skill
+that tells an agent which single call answers which question. List it in a
+plugin marketplace with source `git-subdir`, path `plugin`. See
+[plugin/README.md](plugin/README.md).
+
 ## Tools (selection)
 
 | Group | Tools |
