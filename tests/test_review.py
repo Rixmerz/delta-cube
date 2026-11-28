@@ -557,10 +557,87 @@ def test_hotspots_without_a_snapshot_says_so_and_names_the_call(conn, repo, monk
     assert "hotspots" not in result
 
 
-def test_hotspots_on_an_unindexed_project_names_the_index_call(conn, repo):
+def test_hotspots_on_an_unindexed_project_names_one_call_and_it_is_enough(conn, repo):
     result = hotspots(conn, project=str(repo))
     assert result["error"].startswith("Project is not indexed")
-    assert f"cube_index_directory(path='{repo}')" in result["suggestion"]
+    assert result["suggestion"] == f"cube_hotspots(project='{repo}', refresh=True)"
+    assert "cube_index_directory" not in result["suggestion"]
+    assert "only" in result["note"].lower() or "no other step" in result["note"]
+
+    # Following that one suggestion really does produce a ranking.
+    answer = hotspots(conn, project=str(repo), refresh=True)
+    assert "error" not in answer, answer
+    assert answer["hotspots"] and answer["index_ms"] >= 0
+    assert answer["files"] == 11
+
+
+def _add_generated(repo) -> list[str]:
+    paths = [
+        "migrations/versions/aaa_users.py",
+        "alembic/env.py",
+        "vendor/lib.py",
+        "pkg/__generated__/api.py",
+    ]
+    for rel in paths:
+        f = repo / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(_body("gen"), encoding="utf-8")
+    return paths
+
+
+def test_hotspots_skip_generated_and_vendored_directories_and_count_them(conn, repo):
+    generated = _add_generated(repo)
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo), limit=50)
+
+    paths = [r["path"] for r in result["hotspots"]]
+    assert not [p for p in paths if p in generated], paths
+    assert result["excluded_generated"] == len(generated)
+    assert result["files"] == 11 + len(generated), "files stays the indexed total"
+    assert len(paths) == 11
+    assert result["fresh"] is True
+
+
+def test_include_generated_turns_the_exclusion_off(conn, repo):
+    generated = _add_generated(repo)
+    _baseline(conn, repo)
+
+    result = hotspots(conn, project=str(repo), limit=50, include_generated=True)
+
+    assert result["excluded_generated"] == 0
+    assert set(generated) <= {r["path"] for r in result["hotspots"]}
+
+
+@pytest.mark.parametrize(
+    "path, generated",
+    [
+        ("/r/web/node_modules/p/i.py", True),
+        ("/r/dist/o.py", True),
+        ("/r/build/g.py", True),
+        ("/r/app/migrations/versions/x.py", True),
+        ("/r/app/api.py", False),
+        ("/r/app/build.py", False),
+        ("/elsewhere/build/x.py", False),
+    ],
+)
+def test_is_generated_looks_at_directories_below_the_root_only(path, generated):
+    assert review_module._is_generated(path, "/r") is generated
+
+
+def test_only_directories_under_the_project_root_make_a_file_generated(conn, tmp_path):
+    root = tmp_path / "vendor" / "api"  # the project itself lives under a `vendor` dir
+    (root / ".git").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    (root / "pkg" / "dist.py").write_text(_body("a"), encoding="utf-8")  # file name, not a dir
+    (root / "pkg" / "build.py").write_text(_body("b"), encoding="utf-8")
+    root = root.resolve()
+    _baseline(conn, root)
+
+    result = hotspots(conn, project=str(root), limit=50)
+
+    assert result["excluded_generated"] == 0
+    assert {r["path"] for r in result["hotspots"]} == {"pkg/dist.py", "pkg/build.py"}
 
 
 def test_hotspots_ranks_by_the_documented_score(conn, repo):

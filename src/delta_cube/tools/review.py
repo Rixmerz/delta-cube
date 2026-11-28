@@ -89,6 +89,7 @@ def register_review_tools(mcp):
         limit: int = 10,
         churn: bool = False,
         refresh: bool = False,
+        include_generated: bool = False,
     ) -> dict[str, Any]:
         """
         Which few files of a project matter most and are in the worst shape?
@@ -96,7 +97,14 @@ def register_review_tools(mcp):
         One call instead of cube_analyze_graph + cube_get_debt +
         cube_detect_smells. Reads the persisted snapshot; it does not run the
         analysis unless `refresh=True`. With no snapshot it returns an error
-        whose `suggestion` is the exact call that produces one.
+        whose `suggestion` is the exact call that produces one — a single call,
+        `cube_hotspots(project=<root>, refresh=True)`, which also indexes a
+        project that was never indexed. There is no step before it.
+
+        Files under directories named migrations, alembic, node_modules,
+        vendor, dist, build or __generated__ (below the project root) are left
+        out of the ranking: they are generated or vendored, and an unimported
+        migration reads as an orphan. `excluded_generated` says how many.
 
         Score (0-100), higher = look here first:
             score = 100 * (0.40*central + 0.30*debt + 0.30*smells)
@@ -120,10 +128,14 @@ def register_review_tools(mcp):
                 max(3*limit, 30) files by the churn-free score.
             refresh: Recompute centrality, smells and debt first. A full pass
                 over every indexed file in the database; can take minutes on
-                a large index. `refresh_ms` reports what it cost.
+                a large index. `refresh_ms` reports what it cost. On a project
+                that was never indexed it indexes it first (`index_ms`).
+            include_generated: Rank the generated / vendored files too
+                (default False).
 
         Returns:
-            project, files (indexed in the project), computed_at (the oldest
+            project, files (indexed in the project, excluded ones included),
+            excluded_generated (how many of them the ranking left out), computed_at (the oldest
             timestamp behind any ranked row), age_s, fresh (false when files
             were indexed after their metrics were computed — `stale_files`
             says how many), and hotspots: path (relative to the project
@@ -132,7 +144,7 @@ def register_review_tools(mcp):
 
         Example:
             cube_hotspots(project="/home/me/api", limit=3)
-            → {"project": "/home/me/api", "files": 214,
+            → {"project": "/home/me/api", "files": 214, "excluded_generated": 9,
                "computed_at": "2026-09-21T10:02:11+00:00", "age_s": 5400,
                "fresh": true,
                "hotspots": [{"path": "src/db.py", "score": 71.3,
@@ -144,5 +156,12 @@ def register_review_tools(mcp):
 
         with get_connection() as conn:
             return convert_numpy_types(
-                hotspots(conn, project=project, limit=limit, churn=churn, refresh=refresh)
+                hotspots(
+                    conn,
+                    project=project,
+                    limit=limit,
+                    churn=churn,
+                    refresh=refresh,
+                    include_generated=include_generated,
+                )
             )

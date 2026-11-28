@@ -189,4 +189,7 @@ SELECT cp.file_path, cp.updated_at,
 ```
 
 `cube_hotspots` is this query plus the smell rows and a documented score; if
-the MCP server is reachable, call it instead.
+the MCP server is reachable, call it instead. Note that `cube_hotspots` leaves
+out files below directories named `migrations`, `alembic`, `node_modules`,
+`vendor`, `dist`, `build` or `__generated__` (relative to the repository root);
+the query above does not, so filter them the same way before ranking.

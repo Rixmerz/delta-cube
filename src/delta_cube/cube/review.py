@@ -699,6 +699,27 @@ HOTSPOT_WEIGHTS_CHURN = {"central": 0.30, "debt": 0.25, "smells": 0.25, "churn":
 _WHY_THRESHOLDS = {"central": 0.5, "debt": 0.4, "smells": 0.3, "churn": 0.3}
 
 
+#: Directories whose files are written by a tool or vendored, not by the
+#: developer: a hotspot ranking points a person at code to read, and these are
+#: never it. `versions` is not listed: it only occurs under `migrations` /
+#: `alembic`, which already exclude it.
+GENERATED_DIRS = frozenset(
+    {"migrations", "alembic", "node_modules", "vendor", "dist", "build", "__generated__"}
+)
+
+
+def _is_generated(path: str, root: str | None) -> bool:
+    """True when a directory of `path` below the project root is in GENERATED_DIRS.
+
+    Only directories count, never the file name, and only the part under the
+    root: a project that itself lives in `/srv/build/api` is not excluded.
+    """
+    rel = _rel(path, root)
+    if rel == path and root:  # not under the root
+        return False
+    return any(part in GENERATED_DIRS for part in Path(rel).parts[:-1])
+
+
 def _as_utc(stamp: str | None) -> datetime | None:
     """Parse a stored timestamp. A naive one is local time — see the contract."""
     if not stamp:
@@ -716,6 +737,7 @@ def hotspots(
     limit: int = 10,
     churn: bool = False,
     refresh: bool = False,
+    include_generated: bool = False,
 ) -> dict[str, Any]:
     """Rank a project's files by importance and condition, from the snapshot.
 
@@ -731,10 +753,25 @@ def hotspots(
     indexed = conn.execute(
         "SELECT COUNT(*) AS n FROM code_points WHERE project = ?", (root,)
     ).fetchone()["n"]
+    index_ms = None
+    if not indexed and refresh:
+        # `refresh` means "build what the ranking reads": for a project that was
+        # never indexed that starts with the index, so one call is enough.
+        t0 = time.monotonic()
+        DeltaCodeCube(conn).index_directory(root)
+        index_ms = int((time.monotonic() - t0) * 1000)
+        indexed = conn.execute(
+            "SELECT COUNT(*) AS n FROM code_points WHERE project = ?", (root,)
+        ).fetchone()["n"]
     if not indexed:
         return _error(
-            f"Project is not indexed: {root}",
-            f"cube_index_directory(path='{root}') then cube_hotspots(project='{root}', refresh=True)",
+            f"Project is not indexed: {root}" + (" (no indexable files found)" if refresh else ""),
+            None if refresh else f"cube_hotspots(project='{root}', refresh=True)",
+            **(
+                {}
+                if refresh
+                else {"note": "That one call indexes the project and builds the snapshot; there is no other step."}
+            ),
         )
 
     refresh_ms = None
@@ -761,6 +798,12 @@ def hotspots(
         (root,),
     ).fetchall()
     smells_at = smells_computed_at(conn)
+    total_files = len(rows)
+    excluded = 0
+    if not include_generated:
+        kept = [r for r in rows if not _is_generated(r["file_path"], root)]
+        excluded = len(rows) - len(kept)
+        rows = kept
 
     missing = []
     if not any(r["debt_computed_at"] for r in rows):
@@ -862,7 +905,8 @@ def hotspots(
 
     payload: dict[str, Any] = {
         "project": root,
-        "files": len(rows),
+        "files": total_files,
+        "excluded_generated": excluded,
         "computed_at": oldest.isoformat(timespec="seconds") if oldest else None,
         "age_s": int((datetime.now(timezone.utc) - oldest).total_seconds()) if oldest else None,
         "fresh": stale == 0,
@@ -870,6 +914,8 @@ def hotspots(
     if stale:
         payload["stale_files"] = stale
         payload["suggestion"] = f"cube_hotspots(project='{root}', refresh=True)"
+    if index_ms is not None:
+        payload["index_ms"] = index_ms
     if refresh_ms is not None:
         payload["refresh_ms"] = refresh_ms
     if churn_pool is not None:

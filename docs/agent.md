@@ -46,7 +46,7 @@ src/components/index-panel/
 
 ### One-call answers (prefer these)
 - **After every edit**: `cube_review_changes(paths=[...])` — or `(base="main", project=<root>)` for a whole branch. Read `verdict`: `worse` means fix or justify before moving on, `unknown` means there was no baseline (follow `suggestion`), `ok` means carry on. It replaces `cube_reindex` + `cube_detect_smells` + `cube_get_debt` + `cube_get_tensions`.
-- **First contact with a repository**: `cube_hotspots(project=<root>)` — the ten files to read first. If it answers "No analysis snapshot", run the call in `suggestion` (`refresh=True`) once.
+- **First contact with a repository**: `cube_hotspots(project=<root>)` — the ten files to read first. If it answers "No analysis snapshot", run the call in `suggestion` once: `cube_hotspots(project=<root>, refresh=True)` is the only step, even on a project never indexed. Migrations and vendored/generated directories are left out (`excluded_generated`; `include_generated=True` to rank them).
 - Reading the database without the server: `docs/snapshot-contract.md`.
 
 ## Boundaries
