@@ -201,59 +201,44 @@ class SmellDetector:
 
     def _detect_circular_dependencies(self) -> None:
         """
-        Detect circular dependencies in the graph.
+        Detect direct circular dependencies (A imports B and B imports A).
 
-        Uses DFS to find back edges indicating cycles.
+        Deterministic by construction: a cycle is identified by the set of
+        files in it, found from the edge list rather than from a traversal, so
+        two indexes of one tree (different row ids, different file order) give
+        the same smells. The smell is stored against the cycle's canonical
+        member, the file with the lexicographically smallest path; one smell
+        per cycle, as before, so every file's smell count (and therefore its
+        debt) is the one the traversal-based version gave.
         """
-        visited = set()
-        rec_stack = set()
-        cycles = []
+        pairs: set[tuple[str, str]] = set()
+        by_path: dict[str, Any] = {}
+        for node_id, targets in self.graph.adjacency.items():
+            node = self.graph.nodes[node_id]
+            for target_id in targets:
+                if target_id == node_id or node_id not in self.graph.adjacency.get(target_id, ()):
+                    continue
+                other = self.graph.nodes[target_id]
+                by_path[node.file_path] = node
+                by_path[other.file_path] = other
+                pairs.add(tuple(sorted((node.file_path, other.file_path))))  # type: ignore[arg-type]
 
-        def dfs(node_id: str, path: list[str]) -> None:
-            visited.add(node_id)
-            rec_stack.add(node_id)
-            path.append(node_id)
-
-            for neighbor_id in self.graph.adjacency.get(node_id, set()):
-                if neighbor_id not in visited:
-                    dfs(neighbor_id, path)
-                elif neighbor_id in rec_stack:
-                    # Found cycle
-                    cycle_start = path.index(neighbor_id)
-                    cycle = path[cycle_start:] + [neighbor_id]
-                    cycles.append(cycle)
-
-            path.pop()
-            rec_stack.remove(node_id)
-
-        for node_id in self.graph.nodes:
-            if node_id not in visited:
-                dfs(node_id, [])
-
-        # Report unique cycles
-        reported = set()
-        for cycle in cycles:
-            if len(cycle) <= 3:  # Direct A <-> B cycles
-                cycle_key = tuple(sorted(cycle[:2]))
-                if cycle_key not in reported:
-                    reported.add(cycle_key)
-
-                    node_a = self.graph.nodes[cycle[0]]
-                    node_b = self.graph.nodes[cycle[1]]
-
-                    self.smells.append(CodeSmell(
-                        smell_type="circular_dependency",
-                        severity="high",
-                        file_path=node_a.file_path,
-                        file_name=f"{node_a.name} <-> {node_b.name}",
-                        description=f"Circular dependency: {node_a.name} and {node_b.name} depend on each other",
-                        metrics={
-                            "cycle_length": len(cycle) - 1,
-                            "files": [self.graph.nodes[nid].name for nid in cycle[:-1]],
-                        },
-                        suggestion="Break the cycle by extracting shared code into a third module, "
-                                  "or use dependency injection.",
-                    ))
+        for path_a, path_b in sorted(pairs):
+            node_a, node_b = by_path[path_a], by_path[path_b]
+            self.smells.append(CodeSmell(
+                smell_type="circular_dependency",
+                severity="high",
+                file_path=node_a.file_path,
+                file_name=f"{node_a.name} <-> {node_b.name}",
+                description=f"Circular dependency: {node_a.name} and {node_b.name} depend on each other",
+                metrics={
+                    "cycle_length": 2,
+                    "files": [node_a.name, node_b.name],
+                    "paths": [path_a, path_b],
+                },
+                suggestion="Break the cycle by extracting shared code into a third module, "
+                          "or use dependency injection.",
+            ))
 
     def _detect_feature_envy(self) -> None:
         """

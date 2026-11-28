@@ -1051,3 +1051,71 @@ def test_a_new_file_does_not_hide_a_regression_in_an_old_one(conn, repo):
 
     assert result["verdict"] == "worse", result
     assert any(f["kind"] == "new" for f in result["findings"])
+
+
+# --- cycles: attribution does not depend on indexing order ---------------------
+
+def _cycle_repo(root, order):
+    """Five files with two direct cycles; `order` is the order they are indexed in."""
+    pkg = root / "pkg"
+    pkg.mkdir(parents=True, exist_ok=True)
+    (root / ".git").mkdir(exist_ok=True)
+    imports = {
+        "a": ["b", "c"], "b": ["a"], "c": ["a", "d"], "d": ["c"], "e": ["a"],
+    }
+    for name in order:
+        lines = "".join(f"from pkg.{o} import {o}_0\n" for o in imports[name])
+        (pkg / f"{name}.py").write_text(f"{lines}\n\n{_body(name)}", encoding="utf-8")
+    return root.resolve()
+
+
+def _index_cycle_repo(tmp_path, name, order):
+    root = _cycle_repo(tmp_path / name, order)
+    c = sqlite3.connect(":memory:")
+    c.row_factory = _dict_factory
+    c.execute("PRAGMA foreign_keys = ON")
+    c.executescript(SCHEMA_SQL)
+    cube = DeltaCodeCube(c)
+    points = [cube.index_file(str(root / "pkg" / f"{n}.py")) for n in order]  # order = row ids
+    cube._detect_and_save_contracts(points)
+    return c, root
+
+
+def _cycle_smells(c, root):
+    from delta_cube.cube.smells import detect_code_smells
+
+    return sorted(
+        (s["file_path"].replace(str(root), ""), s["description"])
+        for s in detect_code_smells(c)
+        if s["type"] == "circular_dependency"
+    )
+
+
+def test_cycle_smells_do_not_depend_on_indexing_order(tmp_path):
+    runs = []
+    for i, order in enumerate(
+        (["a", "b", "c", "d", "e"], ["e", "d", "c", "b", "a"], ["c", "e", "a", "d", "b"])
+    ):
+        c, root = _index_cycle_repo(tmp_path, f"r{i}", order)
+        runs.append(_cycle_smells(c, root))
+
+    assert runs[0] == runs[1] == runs[2]
+    assert runs[0] == [
+        ("/pkg/a.py", "Circular dependency: a.py and b.py depend on each other"),
+        ("/pkg/a.py", "Circular dependency: a.py and c.py depend on each other"),
+        ("/pkg/c.py", "Circular dependency: c.py and d.py depend on each other"),
+    ], "one smell per cycle, stored against its smallest path"
+
+
+def test_a_comment_only_edit_to_a_file_in_a_cycle_is_not_worse(tmp_path):
+    for i, order in enumerate((["a", "b", "c", "d", "e"], ["e", "d", "c", "b", "a"])):
+        c, root = _index_cycle_repo(tmp_path, f"s{i}", order)
+        _ = hotspots(c, project=str(root), refresh=True)
+        for name in ("a", "b", "d"):  # owner, non-owner, and a member of the other cycle
+            path = root / "pkg" / f"{name}.py"
+            path.write_text(path.read_text(encoding="utf-8") + "\n# touched\n", encoding="utf-8")
+
+            result = review_changes(c, paths=[str(path)])
+
+            assert result["verdict"] == "ok", (order, name, result)
+            assert result["counts"]["smells_new"] == 0
