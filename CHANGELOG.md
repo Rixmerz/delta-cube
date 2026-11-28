@@ -15,6 +15,14 @@
   ranks them. `package-info.java` joins the generated/non-code exclusions
   (`include_generated=True` ranks it).
 
+### Changed
+
+- `cube_review_changes`: a file that was indexed but never scored (no stored
+  debt) is reported as a `new` finding on its own numbers instead of making the
+  verdict `unknown`. `counts.unscored` counts them, and an `ok` verdict says how
+  many files were reported without a comparison. The verdict rests on the files
+  that had a baseline; a new file with a high/critical smell is still `unknown`.
+
 ### Performance
 
 Django 5.1.4 (2,904 indexed files), unindexed project, 4 cores: the first

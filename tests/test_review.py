@@ -1017,3 +1017,37 @@ def test_include_tests_and_include_generated_bring_them_back(conn, repo):
 )
 def test_is_test_looks_at_directories_below_the_root_and_at_file_names(path, is_test):
     assert review_module._is_test(path, "/r") is is_test
+
+
+# --- new files are reviewed on their own numbers ----------------------------
+
+def test_a_file_indexed_but_never_scored_is_new_not_unknown(conn, repo):
+    """The case from a real trial: the file was reindexed between two analysis
+    passes, so it had a row in `code_points` and none in the debt snapshot. The
+    gate answered `unknown` for it forever; it had nothing to compare, which is
+    what `new` already says."""
+    _baseline(conn, repo)
+    fresh = repo / "pkg" / "extra.py"
+    fresh.write_text(f"from pkg.core import core_0\n\n\n{_body('extra')}", encoding="utf-8")
+    DeltaCodeCube(conn).index_file(str(fresh))  # indexed, no debt row
+
+    result = review_changes(conn, paths=[str(fresh), str(repo / "pkg" / "user1.py")])
+
+    assert result["verdict"] == "ok", result
+    assert result["counts"]["unscored"] == 1
+    (new,) = [f for f in result["findings"] if f["kind"] == "new"]
+    assert new["file"] == "pkg/extra.py" and new["grade"] in "ABCDF" and "before" not in new
+    assert "not compared" in result["reason"]
+
+
+def test_a_new_file_does_not_hide_a_regression_in_an_old_one(conn, repo):
+    _baseline(conn, repo)
+    fresh = repo / "pkg" / "extra.py"
+    fresh.write_text(f"from pkg.core import core_0\n\n\n{_body('extra')}", encoding="utf-8")
+    core = repo / "pkg" / "core.py"
+    core.write_text(core.read_text(encoding="utf-8") + "\nfrom pkg.leaf import leaf_0\n", encoding="utf-8")
+
+    result = review_changes(conn, paths=[str(fresh), str(core)])
+
+    assert result["verdict"] == "worse", result
+    assert any(f["kind"] == "new" for f in result["findings"])

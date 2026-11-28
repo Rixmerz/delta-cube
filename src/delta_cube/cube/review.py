@@ -534,8 +534,8 @@ def review_changes(
         "grade_drops": 0,
         "debt_up": 0,
         "debt_down": 0,
+        "unscored": 0,
     }
-    no_debt_baseline = 0
     new_with_gating_smell = 0
 
     for path in reviewed:
@@ -625,7 +625,21 @@ def review_changes(
 
         before = debt_before.get(path)
         if before is None:
-            no_debt_baseline += 1
+            if debt:
+                # Indexed before but never scored (e.g. created and reindexed
+                # between two analysis passes): as new as a new file, so it is
+                # reported on its own numbers. There is nothing to subtract.
+                counts["unscored"] += 1
+                findings.append(
+                    {
+                        "file": label,
+                        "kind": "new",
+                        "severity": "info",
+                        "debt": debt["score"],
+                        "grade": debt["grade"],
+                        "note": "no stored debt before this call",
+                    }
+                )
         elif debt:
             old_score = round(float(before["debt_score"]), 1)
             new_score = round(float(debt["score"]), 1)
@@ -681,8 +695,6 @@ def review_changes(
         unknown_reasons.append("no smell snapshot existed before this call")
     if reviewed and project_files_before == 0:
         unknown_reasons.append("the project was not indexed before this call")
-    if no_debt_baseline:
-        unknown_reasons.append(f"{no_debt_baseline} indexed file(s) had no stored debt")
     if new_with_gating_smell:
         unknown_reasons.append(
             f"{new_with_gating_smell} never-indexed file(s) carry a high/critical smell "
@@ -711,6 +723,12 @@ def review_changes(
         payload["verdict"] = "ok"
         if not reviewed:
             payload["reason"] = "no indexable file changed"
+        elif counts["new"] or counts["unscored"]:
+            payload["reason"] = (
+                f"{counts['new'] + counts['unscored']} new file(s) are reported on their own "
+                f"numbers, not compared; the verdict covers the {counts['compared'] - counts['unscored']} "
+                f"file(s) that had a baseline"
+            )
 
     payload["project"] = root
     payload["counts"] = counts

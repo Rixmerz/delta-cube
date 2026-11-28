@@ -33,13 +33,19 @@ def register_review_tools(mcp):
                       * a debt grade that dropped (e.g. B→C)
             unknown — not worse, and the evidence is incomplete: no smell
                       snapshot existed before this call, the project was not
-                      indexed, an indexed file had no stored debt, a
-                      never-indexed file carries a high/critical smell that
+                      indexed, a never-indexed file carries a
+                      high/critical smell that
                       cannot be compared, or a file could not be reindexed.
                       `reason` says which. Never read `unknown` as `ok`.
             ok      — none of the above. New medium/low smells and debt that
                       rose without changing grade are listed but do not flip
                       the verdict.
+
+        A new file (never indexed, or indexed but never scored) has nothing to
+        subtract: it is listed as kind `new` with its own debt, grade and
+        smells, and the verdict rests on the files that had a baseline. The
+        one absolute threshold is the smell gate: a new file carrying a
+        high/critical smell makes the verdict `unknown`, not `ok`.
 
         Cost, reported in `scope`: smells and centrality are recomputed for
         every indexed file in the database (there is no per-file pass) and
@@ -63,8 +69,11 @@ def register_review_tools(mcp):
             Each finding has file, kind (smell_new, smell_escalated,
             smell_resolved, tension_new, debt, new, error), severity, and
             `worse: true` when it is one that decided the verdict. A `new`
-            finding is a file never indexed before: it carries absolute
+            finding is a file with no earlier snapshot: it carries absolute
             numbers (debt, grade, smells), not a difference.
+            `counts.new` counts files never indexed, `counts.unscored` files
+            indexed but never scored; an `ok` verdict says how many were
+            reported without a comparison.
             Tensions are one finding per changed file however many
             dependents drifted; `counts.tensions_new` is the exact number.
 
