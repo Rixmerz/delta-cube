@@ -51,7 +51,8 @@ def register_review_tools(mcp):
             base: A git ref instead of `paths`: reviews what the branch
                 changed since its merge base with it, plus modified and
                 untracked working-tree files. Exactly one of paths/base.
-            project: Repository root (as cube_list_projects reports it).
+            project: The indexed project's name or its repository root as an
+                absolute path (both as cube_list_projects reports them).
                 Required with `base` unless only one project is indexed;
                 with `paths` it is derived from the first path.
             limit: Maximum findings returned (default 10). Counts are exact
@@ -120,7 +121,8 @@ def register_review_tools(mcp):
         one when none is.
 
         Args:
-            project: Repository root (as cube_list_projects reports it).
+            project: The indexed project's name or its repository root as an
+                absolute path (both as cube_list_projects reports them).
                 Optional when exactly one project is indexed.
             limit: Rows returned (default 10).
             churn: Add git churn to the score. Off by default because it
