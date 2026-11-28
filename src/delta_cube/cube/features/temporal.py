@@ -16,6 +16,7 @@ These features help identify:
 """
 
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -112,13 +113,166 @@ def _find_git_root(path: Path) -> Path | None:
     return None
 
 
+#: How long a loaded history is trusted before HEAD is asked again. A commit
+#: made between two tool calls must be seen; one made during a single index
+#: pass need not be, and asking every call would bring the process spawns back.
+_HISTORY_TTL_S = 5.0
+
+#: The one-pass read walks the whole history, so it is bounded; past this the
+#: per-file reads below take over (each is bounded by its own timeout).
+_BULK_TIMEOUT_S = 120
+
+class _RepoHistory:
+    """Every commit of one repository, read with a single ``git log``.
+
+    ``touch[name]`` lists the commits (newest first, as indexes into `commits`)
+    that touched `name`; ``renamed_to[name]`` lists ``(commit, old_name)`` for
+    the commits that created `name` by renaming `old_name`. That is enough to
+    follow a file across renames the way ``git log --follow`` does, without a
+    process per file.
+    """
+
+    def __init__(self, head: str):
+        self.head = head
+        self.commits: list[tuple[datetime | None, str]] = []
+        self.touch: dict[str, list[int]] = {}
+        self.renamed_to: dict[str, list[tuple[int, str]]] = {}
+        self.memo: dict[str, dict[str, Any]] = {}
+
+    def history_for(self, relative_path: str) -> dict[str, Any] | None:
+        """The history of one path, or None when the log never mentions it."""
+        if relative_path in self.memo:
+            return self.memo[relative_path]
+        if relative_path not in self.touch:
+            return None
+        seen: list[int] = []
+        name, floor = relative_path, 0
+        for _ in range(64):  # a rename chain, bounded
+            renames = [r for r in self.renamed_to.get(name, []) if r[0] >= floor]
+            cut, old = min(renames) if renames else (None, None)
+            seen.extend(i for i in self.touch.get(name, []) if i >= floor and (cut is None or i <= cut))
+            if cut is None:
+                break
+            name, floor = old, cut + 1
+        result = _summarise([self.commits[i] for i in seen])
+        self.memo[relative_path] = result
+        return result
+
+
+def _summarise(commits: list[tuple[datetime | None, str]]) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "commits": list(range(len(commits))),
+        "commit_dates": sorted(d for d, _ in commits if d is not None),
+        "authors": {a for _, a in commits},
+        "first_commit_date": None,
+        "last_commit_date": None,
+    }
+    if result["commit_dates"]:
+        result["first_commit_date"] = result["commit_dates"][0]
+        result["last_commit_date"] = result["commit_dates"][-1]
+    return result
+
+
+#: repo root -> (history or None when it could not be read, when HEAD was last checked)
+_histories: dict[str, tuple[_RepoHistory | None, float]] = {}
+
+
+def _parse_date(date_str: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(date_str.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _git_head(repo_root: Path) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None if out.returncode == 0 else None
+
+
+def _load_repo_history(repo_root: Path, head: str) -> _RepoHistory | None:
+    """One ``git log --name-status -M`` over the whole history, or None if it fails."""
+    try:
+        out = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "-C", str(repo_root), "log",
+             "--format=%x01%aI|%an", "--name-status", "-M"],
+            capture_output=True, text=True, timeout=_BULK_TIMEOUT_S, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+
+    history = _RepoHistory(head)
+    current = -1
+    for line in out.stdout.split("\n"):
+        if line.startswith("\x01"):
+            date_str, _, author = line[1:].partition("|")
+            history.commits.append((_parse_date(date_str), author))
+            current += 1
+        elif line and current >= 0:
+            fields = line.split("\t")
+            if len(fields) >= 3 and fields[0][:1] in ("R", "C"):
+                old, new = fields[1], fields[2]
+                if fields[0][0] == "R":
+                    history.renamed_to.setdefault(new, []).append((current, old))
+                names = [new] + ([old] if fields[0][0] == "R" else [])
+            else:
+                names = fields[1:2]
+            for name in names:
+                touched = history.touch.setdefault(name, [])
+                if not touched or touched[-1] != current:
+                    touched.append(current)
+    return history
+
+
+def _repo_history(repo_root: Path) -> _RepoHistory | None:
+    """The cached one-pass history of `repo_root`, reloaded when HEAD moved."""
+    key = str(repo_root)
+    cached, checked_at = _histories.get(key, (None, float("-inf")))
+    if time.monotonic() - checked_at < _HISTORY_TTL_S:
+        return cached
+    head = _git_head(repo_root)
+    if head is None:
+        loaded = None
+    elif cached is not None and cached.head == head:
+        loaded = cached
+    else:
+        loaded = _load_repo_history(repo_root, head)
+    _histories[key] = (loaded, time.monotonic())
+    return loaded
+
+
 def _get_git_history(repo_root: Path, relative_path: str) -> dict[str, Any]:
     """
     Get git history for a file.
 
+    Served from one ``git log`` per repository (see `_RepoHistory`) rather than
+    one ``git log --follow`` process per file: on a 2,900-file index that was
+    ~5,000 process spawns, most of the time of an index. A path the single log
+    never names (untracked, or a name git quoted) still gets its own read.
+
     Returns:
         Dictionary with commits, dates, and authors.
     """
+    repo = _repo_history(repo_root)
+    if repo is not None:
+        found = repo.history_for(relative_path)
+        if found is not None:
+            return found
+    result = _git_history_one_file(repo_root, relative_path)
+    if repo is not None:
+        repo.memo[relative_path] = result
+    return result
+
+
+def _git_history_one_file(repo_root: Path, relative_path: str) -> dict[str, Any]:
+    """``git log --follow`` for one path: the fallback for what the bulk read missed."""
     result = {
         "commits": [],
         "commit_dates": [],
@@ -126,62 +280,27 @@ def _get_git_history(repo_root: Path, relative_path: str) -> dict[str, Any]:
         "first_commit_date": None,
         "last_commit_date": None,
     }
-
     try:
-        # Get commit history with dates and authors
-        # Format: hash|date|author
-        cmd = [
-            "git", "-C", str(repo_root),
-            "log", "--follow", "--format=%H|%aI|%an",
-            "--", relative_path
-        ]
-
         output = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=10,
+            ["git", "-C", str(repo_root), "log", "--follow", "--format=%H|%aI|%an",
+             "--", relative_path],
+            capture_output=True, text=True, timeout=10,
         )
-
         if output.returncode != 0:
             return result
-
-        lines = output.stdout.strip().split("\n")
-
-        for line in lines:
-            if not line or "|" not in line:
-                continue
-
+        commits = []
+        for line in output.stdout.strip().split("\n"):
             parts = line.split("|")
             if len(parts) >= 3:
-                commit_hash = parts[0]
-                date_str = parts[1]
-                author = parts[2]
-
-                result["commits"].append(commit_hash)
-                result["authors"].add(author)
-
-                # Parse ISO date
-                try:
-                    # Handle ISO format with timezone
-                    date = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-                    # Convert to naive datetime for comparison
-                    date = date.replace(tzinfo=None)
-                    result["commit_dates"].append(date)
-                except ValueError:
-                    pass
-
-        # Set first and last commit dates
-        if result["commit_dates"]:
-            result["commit_dates"].sort()
-            result["first_commit_date"] = result["commit_dates"][0]
-            result["last_commit_date"] = result["commit_dates"][-1]
-
+                result["commits"].append(parts[0])
+                commits.append((_parse_date(parts[1]), parts[2]))
+        summary = _summarise(commits)
+        summary["commits"] = result["commits"]
+        return summary
     except subprocess.TimeoutExpired:
         logger.warning(f"Git history timeout for {relative_path}")
     except Exception as e:
         logger.debug(f"Error getting git history for {relative_path}: {e}")
-
     return result
 
 

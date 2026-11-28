@@ -827,8 +827,8 @@ def hotspots(
 
         t0 = time.monotonic()
         analyze_dependency_graph(conn, top_n=1)
-        detect_code_smells(conn)
-        calculate_technical_debt(conn, summary_only=True, limit=1)
+        found = detect_code_smells(conn)
+        calculate_technical_debt(conn, summary_only=True, limit=1, smells=found)
         refresh_ms = int((time.monotonic() - t0) * 1000)
 
     rows = conn.execute(

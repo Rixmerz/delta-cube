@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Performance
+
+Django 5.1.4 (2,904 indexed files), unindexed project, 4 cores: the first
+`cube_hotspots(refresh=True)` went from 155 s (index 53 s + refresh 103 s) to
+24-29 s over two runs (index 15-17 s + refresh 9-12 s); `cube_review_changes` on a
+three-file change from 61 s to 8.5-9 s.
+
+- Git history (change frequency, staleness, authors) is read with one
+  `git log --name-status -M` per repository, cached for a few seconds and
+  reloaded when HEAD moves, instead of one `git log --follow` process per file
+  per consumer (about 5,000 spawns on that index). Renames are followed as
+  before; a copy is no longer credited with its source's history, which
+  `--follow` did.
+- Clone detection no longer compares every pair of files: a prefix filter
+  over the rarest fingerprints finds the same pairs (checked against the
+  brute-force comparison on Django: 8,020 clones, same order). Fingerprints of
+  files unchanged since the last pass are reused, and `cube_review_changes`
+  only counts clones of the files it scores.
+- Semantic domain scoring tokenises a file once instead of scanning it once
+  per keyword (identical scores).
+- `cube_hotspots(refresh=True)` and `calculate_technical_debt(smells=...)` no
+  longer run the smell pass twice.
+
 ### Fixed
 
 - `cube_hotspots` and `cube_review_changes` take `project` as the indexed
