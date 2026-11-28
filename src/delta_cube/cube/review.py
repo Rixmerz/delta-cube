@@ -71,28 +71,71 @@ def _error(message: str, suggestion: str | None = None, **extra: Any) -> dict[st
 # =============================================================================
 
 
+def _known_projects(conn: sqlite3.Connection) -> list[dict[str, str]]:
+    """Indexed projects as ``{"name": <basename>, "root": <root>}``, largest first."""
+    return [
+        {"name": Path(p["project"]).name, "root": p["project"]}
+        for p in indexed_projects(conn)
+        if p["project"]
+    ]
+
+
+def _unknown_project(project: str, known: list[dict[str, str]], why: str) -> dict[str, Any]:
+    """The error for a `project` that is neither an indexed name nor a directory.
+
+    Lists what would have worked: a caller that typed the wrong name needs the
+    right ones, not a reminder of the argument's type.
+    """
+    names = [k["name"] for k in known]
+    listed = ", ".join(names[:20]) if names else "none indexed yet"
+    return _error(
+        f"{why} Known projects: {listed}.",
+        "Pass the project's name as cube_list_projects reports it, or the repository root "
+        "as an absolute path.",
+        projects=known[:20],
+    )
+
+
 def _resolve_project(conn: sqlite3.Connection, project: str | None) -> tuple[str | None, dict | None]:
     """A project root as `code_points.project` stores it, or an error payload.
+
+    `project` is an indexed project's name (the root's last path component, as
+    cube_list_projects shows it) or its absolute path. A bare name wins over a
+    relative directory of the same name — the server's working directory is not
+    the tree being reviewed — and two indexed projects sharing a name are
+    refused rather than guessed.
 
     With no `project`, a database holding exactly one project means that one.
     More than one is refused rather than guessed: the database is machine-wide
     and answering about the wrong repository looks exactly like a right answer.
     """
+    known = _known_projects(conn)
     if project:
+        looks_like_path = (
+            os.sep in project or project.startswith(("~", ".")) or Path(project).is_absolute()
+        )
+        if not looks_like_path:
+            matches = [k["root"] for k in known if k["name"] == project]
+            if len(matches) == 1:
+                return matches[0], None
+            if len(matches) > 1:
+                return None, _error(
+                    f"{len(matches)} indexed projects are named {project!r}.",
+                    "Pass the repository root as an absolute path.",
+                    projects=matches,
+                )
         try:
             root = Path(project).expanduser().resolve()
         except (OSError, ValueError) as e:
             return None, _error(f"Cannot resolve project path {project!r}: {e}")
         if not root.is_dir():
-            return None, _error(
-                f"Project root is not a directory: {root}",
-                "Pass the repository root as an absolute path (see cube_list_projects).",
+            return None, _unknown_project(
+                project, known, f"No indexed project is named {project!r} and it is not a directory."
             )
         return str(root), None
 
-    known = [p["project"] for p in indexed_projects(conn) if p["project"]]
     if len(known) == 1:
-        return known[0], None
+        return known[0]["root"], None
     if not known:
         return None, _error(
             "No project is indexed in this database.",
@@ -100,8 +143,8 @@ def _resolve_project(conn: sqlite3.Connection, project: str | None) -> tuple[str
         )
     return None, _error(
         f"{len(known)} projects are indexed; say which one.",
-        "Pass project='<repository root>'.",
-        projects=known[:20],
+        "Pass project='<name>' or project='<repository root>'.",
+        projects=[k["root"] for k in known[:20]],
     )
 
 
@@ -351,8 +394,10 @@ def review_changes(
 
     if (paths is None) == (base is None):
         return _error(
-            "Pass exactly one of `paths` or `base`.",
-            "cube_review_changes(paths=[...]) or cube_review_changes(base='main', project=...)",
+            "Pass exactly one of `paths` (the files you changed) or `base` (a git ref to "
+            "compare the branch against).",
+            "cube_review_changes(paths=['src/db.py'], project='api') or "
+            "cube_review_changes(base='main', project='api')",
         )
     limit = max(0, int(limit))
 
@@ -381,7 +426,7 @@ def review_changes(
                 if root is None:
                     return _error(
                         f"Relative path {raw!r} needs a project root to resolve against.",
-                        "Pass absolute paths, or project='<repository root>'.",
+                        "Pass absolute paths, or project='<name>' / project='<repository root>'.",
                     )
                 candidate = Path(root) / candidate
             candidates.append(str(candidate))

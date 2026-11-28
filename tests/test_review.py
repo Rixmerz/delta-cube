@@ -848,3 +848,52 @@ def test_cube_reindex_turns_an_import_added_since_indexing_into_an_edge(repo, mo
         (str(core), str(repo / "pkg" / "leaf.py")),
     ).fetchone()["n"]
     assert edges == 1, "the new import must be an edge in the stored graph"
+
+
+# --- project: name or absolute path -----------------------------------------
+
+def test_project_accepts_the_indexed_name_or_the_absolute_path(conn, repo):
+    DeltaCodeCube(conn).index_directory(str(repo))
+    by_path = hotspots(conn, project=str(repo), refresh=True)
+    by_name = hotspots(conn, project=repo.name)
+    assert "error" not in by_name, by_name
+    assert by_name["project"] == by_path["project"] == str(repo)
+    assert by_name["hotspots"] == by_path["hotspots"]
+
+
+def test_review_changes_accepts_the_project_name_for_relative_paths(conn, repo):
+    DeltaCodeCube(conn).index_directory(str(repo))
+    result = review_changes(conn, paths=["pkg/core.py"], project=repo.name)
+    assert "error" not in result, result
+    assert result["project"] == str(repo)
+
+
+def test_an_unknown_project_lists_the_known_names(conn, repo):
+    DeltaCodeCube(conn).index_directory(str(repo))
+    for call in (
+        lambda: hotspots(conn, project="nope"),
+        lambda: review_changes(conn, base="main", project="nope"),
+    ):
+        result = call()
+        assert "nope" in result["error"]
+        assert repo.name in result["error"], result["error"]
+        assert [p["name"] for p in result["projects"]] == [repo.name]
+
+
+def test_two_projects_with_one_name_are_refused_not_guessed(conn, repo, tmp_path):
+    other = tmp_path / "elsewhere" / repo.name
+    (other / ".git").mkdir(parents=True)
+    (other / "m.py").write_text(_body("m"), encoding="utf-8")
+    cube = DeltaCodeCube(conn)
+    cube.index_directory(str(repo))
+    cube.index_directory(str(other))
+    result = hotspots(conn, project=repo.name)
+    assert "error" in result and len(result["projects"]) == 2
+    assert "error" not in hotspots(conn, project=str(other), refresh=True)
+
+
+def test_missing_paths_and_base_names_both_ways_with_an_example(conn):
+    result = review_changes(conn)
+    assert "error" in result
+    assert "`paths`" in result["error"] and "`base`" in result["error"]
+    assert "paths=[" in result["suggestion"] and "base='main'" in result["suggestion"]

@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- `cube_hotspots` and `cube_review_changes` take `project` as the indexed
+  project's name (as `cube_list_projects` shows it) or its absolute path; a name
+  used to fail with "not a directory". Two indexed projects with one name are
+  refused, and the error for an unknown project lists the known project names.
+- `cube_review_changes` called with neither `paths` nor `base` still returns an
+  error, but now names both ways (the files you changed, or a git ref to compare
+  against) with an example call of each.
+
 - `cube_hotspots` no longer ranks generated or vendored files. Files below
   directories named `migrations`, `alembic`, `node_modules`, `vendor`, `dist`,
   `build` or `__generated__` (relative to the project root) are left out, the
