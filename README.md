@@ -21,6 +21,13 @@ Delta Cube indexes a codebase and places every file as a point in a high-dimensi
 
 Smells, debt and centrality are **written back into the database** as a snapshot of the latest run, so a tool that only holds the file can read the verdict without running Delta Cube. The database is machine-wide, and `code_points.project` records which repository each file came from — `cube_list_projects` says what is in there and how much of it.
 
+Two tools answer a whole question in one compact call, so an agent does not have to chain four and read their full payloads:
+
+- **`cube_review_changes(paths=[...])`** or **`(base="main", project=...)`** — after an edit. Reindexes the changed files and returns only what got worse: new or escalated smells, new tensions, debt before→after. `verdict` is `worse` for a new/escalated high or critical smell, a new tension or a debt grade drop; `unknown` when there was no earlier snapshot to compare against; `ok` otherwise.
+- **`cube_hotspots(project=...)`** — on first contact with a repository. The top N files by a documented score over centrality, debt and smells (git churn is opt-in), read from the stored snapshot, with how old that snapshot is. It never runs the analysis unless `refresh=True`, which is also the only call needed on a project never indexed (it indexes first). `project` is the indexed project's name or its absolute path (here and in `cube_review_changes`). Generated and vendored directories (`migrations`, `alembic`, `node_modules`, `vendor`, `dist`, `build`, `__generated__`) are skipped and counted in `excluded_generated`; `include_generated=True` ranks them. Test files are skipped too (`excluded_tests`; `include_tests=True` ranks them), and `package-info.java` counts as non-code. `path="django/forms"` ranks only the files under that directory, with the scores they have repo-wide.
+
+The tables another tool may read directly, and what it must not assume about them, are in [docs/snapshot-contract.md](docs/snapshot-contract.md).
+
 ## Install
 
 ```bash
@@ -58,6 +65,7 @@ Add to your MCP client config (Claude Code, Cursor, etc.):
 
 | Group | Tools |
 |-------|-------|
+| One-call answers | `cube_review_changes` (did this change leave these files worse? `ok` / `worse` / `unknown`), `cube_hotspots` (the few files that matter most and are in the worst shape) |
 | Indexing | `cube_index_file`, `cube_index_directory`, `cube_reindex`, `cube_prune_stale` |
 | Position & similarity | `cube_get_position`, `cube_find_similar`, `cube_compare`, `cube_search_by_domain`, `cube_find_by_criteria` |
 | Contracts | `cube_get_contracts`, `cube_get_contract_stats` |
@@ -80,6 +88,7 @@ src/delta_cube/
 │   ├── delta.py, tension.py, drift.py, waves.py
 │   ├── graph.py, smells.py, advisor.py, suggestions.py
 │   ├── clones.py, clustering.py, debt.py, surface.py
+│   ├── review.py        # cube_review_changes / cube_hotspots
 │   ├── features/        # Feature extractors (lexical/structural/semantic/temporal)
 │   └── visualizations/  # HTML generators
 ├── db/                  # SQLite persistence
@@ -91,6 +100,7 @@ src/delta_cube/
 └── visualization/
 docs/
 ├── agent.md             # Agent guide
+├── snapshot-contract.md # What a read-only reader of the database may rely on
 └── skill/               # Claude Code skill
 tests/
 ```

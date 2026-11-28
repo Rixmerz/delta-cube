@@ -22,10 +22,13 @@ Custom domains can be configured in .deltacodecube.json:
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+_WORD_ONLY = re.compile(r"\w+")
 
 # Default feature dimension (can change with custom domains)
 SEMANTIC_DIMS = 5
@@ -298,6 +301,12 @@ def extract_semantic_features(content: str, project_path: str | None = None) -> 
 
     content_lower = content.lower()
 
+    # A keyword made only of word characters matches `\bkeyword\b` exactly where
+    # a maximal run of word characters equals it, so one tokenisation of the
+    # file answers all of them. The default domains hold ~250 keywords: a
+    # regex scan of the whole file for each was most of the time of an index.
+    word_counts = Counter(re.findall(r"\w+", content_lower))
+
     # Count keyword hits per domain
     domain_scores: dict[str, int] = {}
 
@@ -306,10 +315,12 @@ def extract_semantic_features(content: str, project_path: str | None = None) -> 
         score = 0
 
         for keyword in keywords:
+            if _WORD_ONLY.fullmatch(keyword):
+                score += word_counts.get(keyword, 0)
+                continue
             # Use word boundary to avoid partial matches
             pattern = r"\b" + re.escape(keyword) + r"\b"
-            matches = len(re.findall(pattern, content_lower))
-            score += matches
+            score += len(re.findall(pattern, content_lower))
 
         domain_scores[domain] = score
 

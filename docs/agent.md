@@ -44,6 +44,11 @@ src/components/index-panel/
 - Types: `IndexStats`, `TensionInfo`, `DebtInfo`, `GradeDistribution`
 - Static HTML exports: `deltacodecube_architecture.html`, `_heatmap.html`, `_matrix.html`, `_timeline.html`
 
+### One-call answers (prefer these)
+- **After every edit**: `cube_review_changes(paths=[...])` — or `(base="main", project=<name or root>)` for a whole branch. Read `verdict`: `worse` means fix or justify before moving on, `unknown` means there was no baseline (follow `suggestion`), `ok` means carry on. It replaces `cube_reindex` + `cube_detect_smells` + `cube_get_debt` + `cube_get_tensions`.
+- **First contact with a repository**: `cube_hotspots(project=<name or root>)` — the ten files to read first. If it answers "No analysis snapshot", run the call in `suggestion` once: `cube_hotspots(project=<root>, refresh=True)` is the only step, even on a project never indexed. Migrations and vendored/generated directories are left out (`excluded_generated`; `include_generated=True` to rank them), and so are test files (`excluded_tests`; `include_tests=True`). To orient on one area, add `path="<dir relative to the root>"` instead of raising `limit`.
+- Reading the database without the server: `docs/snapshot-contract.md`.
+
 ## Boundaries
 - **Handles**: DCC process management, analysis execution, result visualization
 - **Delegates to @frontend**: Shared UI patterns

@@ -31,6 +31,47 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+#: `snapshot_meta` keys. Part of the read contract — see docs/snapshot-contract.md.
+SMELLS_COMPUTED_AT = "smells_computed_at"
+SMELLS_COUNT = "smells_count"
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Upsert one `snapshot_meta` row. Does not commit; the caller owns that."""
+    conn.execute(
+        """
+        INSERT INTO snapshot_meta (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            value = excluded.value, updated_at = excluded.updated_at
+        """,
+        (key, value, _now()),
+    )
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    """One `snapshot_meta` value, or None when the key or the table is absent."""
+    try:
+        row = conn.execute("SELECT value FROM snapshot_meta WHERE key = ?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row["value"] if row else None
+
+
+def smells_computed_at(conn: sqlite3.Connection) -> str | None:
+    """When the smell snapshot was taken, or None if no pass ever stored one.
+
+    A database last analysed by a build that predates `snapshot_meta` has rows
+    and no marker, so the newest `detected_at` stands in for it. That fallback
+    cannot see a pass that found nothing — which is the gap the marker closes
+    for every pass from now on.
+    """
+    marked = get_meta(conn, SMELLS_COMPUTED_AT)
+    if marked:
+        return marked
+    row = conn.execute("SELECT MAX(detected_at) AS at FROM code_smells").fetchone()
+    return row["at"] if row and row["at"] else None
+
+
 def store_smells(conn: sqlite3.Connection, smells: list[dict[str, Any]]) -> int:
     """Replace the smell snapshot with this run's findings.
 
@@ -56,6 +97,12 @@ def store_smells(conn: sqlite3.Connection, smells: list[dict[str, Any]]) -> int:
 
     with conn:
         conn.execute("DELETE FROM code_smells")
+        # Same transaction as the delete. An empty table after this point means
+        # "ran and found nothing"; without the marker it was indistinguishable
+        # from "never ran", and a reader comparing against it would report a
+        # clean bill of health on no evidence at all.
+        set_meta(conn, SMELLS_COMPUTED_AT, _now())
+        set_meta(conn, SMELLS_COUNT, str(len(rows)))
         if rows:
             conn.executemany(
                 """

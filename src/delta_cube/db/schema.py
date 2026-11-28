@@ -1,5 +1,9 @@
 """Database schema definition for DeltaCodeCube."""
 
+#: Version of the read contract in docs/snapshot-contract.md. Bump it only when
+#: a promise that document makes changes; adding a column or a table does not.
+SNAPSHOT_CONTRACT_VERSION = 1
+
 SCHEMA_SQL = """
 -- =============================================================================
 -- DeltaCodeCube Tables
@@ -140,6 +144,28 @@ CREATE TABLE IF NOT EXISTS file_metrics (
     betweenness REAL,
     centrality_computed_at TEXT
 );
+
+-- Snapshot metadata: what a reader needs to know about the snapshot itself
+--
+-- Two questions the snapshot tables could not answer on their own. Which
+-- layout is this -- `contract_version`, documented in docs/snapshot-contract.md
+-- and bumped only when something that document promises changes. And whether
+-- an empty `code_smells` means "the detector ran and found nothing" or "the
+-- detector never ran": `smells_computed_at` is written by every smell pass,
+-- including one that found nothing, so the two stop looking the same.
+--
+-- A key/value table rather than `PRAGMA user_version`: this is not migration
+-- bookkeeping (columns are still discovered through `PRAGMA table_info`), it
+-- is data about the snapshot, and it has to hold more than one integer.
+CREATE TABLE IF NOT EXISTS snapshot_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+INSERT INTO snapshot_meta (key, value) VALUES ('contract_version', '1')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+    WHERE snapshot_meta.value IS NOT excluded.value;
 
 -- Performance indexes
 CREATE INDEX IF NOT EXISTS idx_code_points_path ON code_points(file_path);

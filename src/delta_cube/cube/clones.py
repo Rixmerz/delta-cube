@@ -17,6 +17,7 @@ Algorithm: Winnowing-based fingerprinting
 """
 
 import hashlib
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -53,6 +54,12 @@ class CodeClone:
         }
 
 
+#: path -> ((mtime_ns, size), fingerprints). Tokenizing and winnowing every file
+#: was about a fifth of a clone pass; a file that has not changed since the
+#: last pass in this process keeps its fingerprints.
+_FINGERPRINT_CACHE: dict[str, tuple[tuple[int, int], set[int]]] = {}
+
+
 class CloneDetector:
     """
     Detects code clones using Winnowing fingerprinting.
@@ -72,11 +79,15 @@ class CloneDetector:
         """Initialize with database connection."""
         self.conn = conn
         self.file_fingerprints: dict[str, set[int]] = {}
-        self.file_tokens: dict[str, list[str]] = {}
 
-    def analyze(self) -> list[CodeClone]:
+    def analyze(self, only: set[str] | None = None) -> list[CodeClone]:
         """
         Analyze all indexed files for clones.
+
+        Args:
+            only: When given, report only the pairs that include one of these
+                files. Every indexed file is still fingerprinted, because a
+                clone of a reviewed file can be any other file.
 
         Returns:
             List of detected code clones.
@@ -87,20 +98,61 @@ class CloneDetector:
         if len(self.file_fingerprints) < 2:
             return []
 
-        # Compare all pairs
-        clones = []
         file_paths = list(self.file_fingerprints.keys())
-
-        for i, path_a in enumerate(file_paths):
-            for path_b in file_paths[i + 1:]:
-                clone = self._compare_files(path_a, path_b)
-                if clone:
-                    clones.append(clone)
+        clones = []
+        for i, j in self._candidate_pairs(file_paths, only):
+            clone = self._compare_files(file_paths[i], file_paths[j])
+            if clone:
+                clones.append(clone)
 
         # Sort by similarity
         clones.sort(key=lambda c: c.similarity, reverse=True)
 
         return clones
+
+    def _candidate_pairs(
+        self, file_paths: list[str], only: set[str] | None
+    ) -> list[tuple[int, int]]:
+        """Index pairs ``(i, j)``, ``i < j``, that can reach MIN_SIMILARITY.
+
+        Comparing every pair is quadratic in the file count — 4.2 million set
+        operations for 2,900 files, about a minute. Jaccard >= t means the
+        sets share at least ``ceil(t * n)`` elements, so two sets that
+        qualify must share an element within the first ``n - ceil(t*n) + 1``
+        of each, taken in one global order (rarest fingerprint first). Only
+        pairs meeting in such a prefix are returned; `_compare_files` then
+        decides exactly as before, so the clones found are the same ones, in
+        the same order.
+        """
+        t = self.MIN_SIMILARITY
+        freq: dict[int, int] = {}
+        for fps in self.file_fingerprints.values():
+            for fp in fps:
+                freq[fp] = freq.get(fp, 0) + 1
+
+        postings: dict[int, list[int]] = {}
+        prefixes: list[list[int]] = []
+        for i, path in enumerate(file_paths):
+            fps = self.file_fingerprints[path]
+            n = len(fps)
+            if not n:
+                prefixes.append([])
+                continue
+            keep = n - math.ceil(t * n - 1e-9) + 1
+            prefix = sorted(fps, key=lambda fp: (freq[fp], fp))[:keep]
+            prefixes.append(prefix)
+            for fp in prefix:
+                postings.setdefault(fp, []).append(i)
+
+        pairs: set[tuple[int, int]] = set()
+        for i, prefix in enumerate(prefixes):
+            for fp in prefix:
+                for j in postings[fp]:
+                    if j > i:
+                        pairs.add((i, j))
+        if only is not None:
+            pairs = {(i, j) for i, j in pairs if file_paths[i] in only or file_paths[j] in only}
+        return sorted(pairs)
 
     def _load_and_fingerprint_files(self) -> None:
         """Load all files and compute fingerprints."""
@@ -111,11 +163,15 @@ class CloneDetector:
         for row in cursor.fetchall():
             file_path = row["file_path"]
             try:
+                stat = Path(file_path).stat()
+                stamp = (stat.st_mtime_ns, stat.st_size)
+                cached = _FINGERPRINT_CACHE.get(file_path)
+                if cached and cached[0] == stamp:
+                    self.file_fingerprints[file_path] = cached[1]
+                    continue
                 content = Path(file_path).read_text(encoding="utf-8")
-                tokens = self._tokenize(content)
-                fingerprints = self._compute_fingerprints(tokens)
-
-                self.file_tokens[file_path] = tokens
+                fingerprints = self._compute_fingerprints(self._tokenize(content))
+                _FINGERPRINT_CACHE[file_path] = (stamp, fingerprints)
                 self.file_fingerprints[file_path] = fingerprints
 
             except Exception as e:
