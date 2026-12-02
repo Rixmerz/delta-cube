@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 from delta_cube.cube import DeltaCodeCube
 from delta_cube.utils import convert_numpy_types
@@ -179,13 +181,16 @@ def register_core_tools(mcp):
             return convert_numpy_types(payload)
 
     @mcp.tool()
-    def cube_search_by_domain(domain: str, limit: int = 10) -> dict[str, Any]:
+    @scoped_tool
+    def cube_search_by_domain(domain: str, limit: int = 10, project: str | None = None) -> dict[str, Any]:
         """
         Find code files by semantic domain.
 
         Searches for files classified in a specific functional domain.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             domain: Domain name ('auth', 'db', 'api', 'ui', 'util').
             limit: Maximum results (default: 10).
 
@@ -198,7 +203,8 @@ def register_core_tools(mcp):
             return convert_numpy_types({"files": results, "domain": domain, "count": len(results)})
 
     @mcp.tool()
-    def cube_get_stats() -> dict[str, Any]:
+    @scoped_tool
+    def cube_get_stats(project: str | None = None) -> dict[str, Any]:
         """
         Get statistics about the DeltaCodeCube.
 
@@ -206,6 +212,10 @@ def register_core_tools(mcp):
 
         Returns:
             Cube statistics.
+        
+        Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
@@ -243,11 +253,14 @@ def register_core_tools(mcp):
             return convert_numpy_types({"projects": projects, "count": len(projects)})
 
     @mcp.tool()
-    def cube_list_code_points(limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    @scoped_tool
+    def cube_list_code_points(limit: int = 100, offset: int = 0, project: str | None = None) -> dict[str, Any]:
         """
         List all indexed code points.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             limit: Maximum results (default: 100).
             offset: Offset for pagination (default: 0).
 

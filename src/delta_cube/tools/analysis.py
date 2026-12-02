@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 from delta_cube.utils import convert_numpy_types
 
@@ -10,8 +12,10 @@ def register_analysis_tools(mcp):
     """Register analysis tools with MCP server."""
 
     @mcp.tool()
+    @scoped_tool
     def cube_analyze_graph(
         top_n: int = 10,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Analyze the dependency graph and compute centrality metrics.
@@ -25,6 +29,8 @@ def register_analysis_tools(mcp):
         Returns top files for each metric and summary statistics.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             top_n: Number of top files to return for each metric.
 
         Returns:
@@ -42,8 +48,10 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(analyze_dependency_graph(conn, top_n=top_n))
 
     @mcp.tool()
+    @scoped_tool
     def cube_get_centrality(
         path: str,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Get centrality metrics for a specific file.
@@ -59,6 +67,8 @@ def register_analysis_tools(mcp):
         Also provides human-readable interpretation.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             path: Absolute path to the file.
 
         Returns:
@@ -76,11 +86,13 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(result)
 
     @mcp.tool()
+    @scoped_tool
     def cube_detect_smells(
         min_severity: str | None = None,
         smell_type: str | None = None,
         summary_only: bool = False,
         limit: int = 50,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Detect code smells in the indexed codebase.
@@ -97,6 +109,8 @@ def register_analysis_tools(mcp):
         Returns smells sorted by severity (critical, high, medium, low).
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             min_severity: Only include smells at this severity or higher.
                           One of: critical, high, medium, low.
             smell_type: Only include smells of this type (e.g. god_file, orphan,
@@ -133,8 +147,10 @@ def register_analysis_tools(mcp):
             ))
 
     @mcp.tool()
+    @scoped_tool
     def cube_cluster_files(
         k: int | None = None,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Cluster files by similarity using K-means on feature vectors.
@@ -149,6 +165,8 @@ def register_analysis_tools(mcp):
             - Silhouette score (clustering quality, -1 to 1)
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             k: Number of clusters. If None, finds optimal K automatically.
 
         Returns:
@@ -165,9 +183,11 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(cluster_codebase(conn, k=k))
 
     @mcp.tool()
+    @scoped_tool
     def cube_get_suggestions(
         summary_only: bool = False,
         limit: int = 50,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Get prioritized refactoring suggestions for the codebase.
@@ -192,6 +212,8 @@ def register_analysis_tools(mcp):
             - Supporting metrics
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             summary_only: If True, return only aggregate counts (by_action,
                 by_priority) without the full suggestions list. Use this for
                 lightweight overview — avoids large payloads on big codebases.
@@ -299,7 +321,8 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(predict_change_impact(conn, path))
 
     @mcp.tool()
-    def cube_detect_clones() -> dict[str, Any]:
+    @scoped_tool
+    def cube_detect_clones(project: str | None = None) -> dict[str, Any]:
         """
         Detect code clones (duplicate/similar code) in the codebase.
 
@@ -319,6 +342,10 @@ def register_analysis_tools(mcp):
                     {"file_a": "auth.js", "file_b": "login.js", "similarity": 0.85}
                 ]
             }
+        
+        Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
         """
         from delta_cube.cube.clones import detect_code_clones
 
@@ -326,9 +353,11 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(detect_code_clones(conn))
 
     @mcp.tool()
+    @scoped_tool
     def cube_get_debt(
         summary_only: bool = False,
         limit: int = 50,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """
         Calculate technical debt score for the codebase.
@@ -346,6 +375,8 @@ def register_analysis_tools(mcp):
         Grades: A (0-20), B (21-40), C (41-60), D (61-80), F (81-100)
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
             summary_only: If True, omit the full per-file ``all_files`` list
                 and cap ``top_debt_files`` to ``limit`` entries. Use this for
                 lightweight overview — avoids large payloads on big codebases.
@@ -372,7 +403,8 @@ def register_analysis_tools(mcp):
             )
 
     @mcp.tool()
-    def cube_analyze_surface() -> dict[str, Any]:
+    @scoped_tool
+    def cube_analyze_surface(project: str | None = None) -> dict[str, Any]:
         """
         Analyze the API surface of all modules.
 
@@ -389,6 +421,10 @@ def register_analysis_tools(mcp):
 
         Returns:
             Surface analysis with exports, import counts, and risk levels.
+        
+        Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
         """
         from delta_cube.cube.surface import analyze_api_surface
 
@@ -396,7 +432,8 @@ def register_analysis_tools(mcp):
             return convert_numpy_types(analyze_api_surface(conn))
 
     @mcp.tool()
-    def cube_detect_drift() -> dict[str, Any]:
+    @scoped_tool
+    def cube_detect_drift(project: str | None = None) -> dict[str, Any]:
         """
         Detect code drift - files that are diverging unexpectedly.
 
@@ -412,6 +449,10 @@ def register_analysis_tools(mcp):
 
         Returns:
             Drift detections with severity and recommendations.
+        
+        Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
         """
         from delta_cube.cube.drift import detect_drift
 
