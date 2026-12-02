@@ -182,7 +182,7 @@ def register_core_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_search_by_domain(domain: str, limit: int = 10, project: str | None = None) -> dict[str, Any]:
+    def cube_search_by_domain(domain: str, limit: int = 10, project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Find code files by semantic domain.
 
@@ -191,6 +191,9 @@ def register_core_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             domain: Domain name ('auth', 'db', 'api', 'ui', 'util').
             limit: Maximum results (default: 10).
 
@@ -204,7 +207,7 @@ def register_core_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_get_stats(project: str | None = None) -> dict[str, Any]:
+    def cube_get_stats(project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Get statistics about the DeltaCodeCube.
 
@@ -216,6 +219,9 @@ def register_core_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
@@ -254,13 +260,16 @@ def register_core_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_list_code_points(limit: int = 100, offset: int = 0, project: str | None = None) -> dict[str, Any]:
+    def cube_list_code_points(limit: int = 100, offset: int = 0, project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         List all indexed code points.
 
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             limit: Maximum results (default: 100).
             offset: Offset for pagination (default: 0).
 

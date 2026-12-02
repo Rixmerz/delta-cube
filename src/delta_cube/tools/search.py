@@ -44,6 +44,7 @@ def register_search_tools(mcp):
         format: str = "3d",
         include_features: bool = False,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Export code point positions for external visualization.
@@ -54,6 +55,9 @@ def register_search_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             format: Export format:
                    - '3d': Simplified 3D coordinates (x=lexical, y=structural, z=semantic)
                    - 'json': Full JSON with optional feature vectors
@@ -76,6 +80,7 @@ def register_search_tools(mcp):
         similar_to: str | None = None,
         limit: int = 20,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Find files matching multiple criteria.
@@ -86,6 +91,9 @@ def register_search_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             domain: Filter by domain ('auth', 'db', 'api', 'ui', 'util').
             min_lines: Minimum line count filter.
             max_lines: Maximum line count filter.
@@ -161,6 +169,7 @@ def register_search_tools(mcp):
     def cube_export_html(
         output_path: str | None = None,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Export an interactive HTML visualization of the code cube.
@@ -177,6 +186,9 @@ def register_search_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             output_path: Optional path to save the HTML file.
                         If not provided, returns HTML content.
 

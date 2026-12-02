@@ -18,6 +18,7 @@ def register_contract_tools(mcp):
         direction: str = "both",
         limit: int = 100,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Get contracts (dependencies) between code files.
@@ -29,6 +30,9 @@ def register_contract_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             path: Optional file path to filter contracts for a specific file.
             direction: Filter direction when path is provided:
                       - 'incoming': Files that import this file (dependents)

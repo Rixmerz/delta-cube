@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS code_points (
     -- so does every row written before this column existed.
     project TEXT,
 
+    -- The branch the project's checkout was on when this row was written: two
+    -- branches of one repository hold different code, so a row says what the
+    -- file was on that branch. NULL outside git and for rows written before it.
+    branch TEXT,
+
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );

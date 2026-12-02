@@ -16,6 +16,7 @@ def register_analysis_tools(mcp):
     def cube_analyze_graph(
         top_n: int = 10,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Analyze the dependency graph and compute centrality metrics.
@@ -31,6 +32,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             top_n: Number of top files to return for each metric.
 
         Returns:
@@ -52,6 +56,7 @@ def register_analysis_tools(mcp):
     def cube_get_centrality(
         path: str,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Get centrality metrics for a specific file.
@@ -69,6 +74,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             path: Absolute path to the file.
 
         Returns:
@@ -93,6 +101,7 @@ def register_analysis_tools(mcp):
         summary_only: bool = False,
         limit: int = 50,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Detect code smells in the indexed codebase.
@@ -111,6 +120,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             min_severity: Only include smells at this severity or higher.
                           One of: critical, high, medium, low.
             smell_type: Only include smells of this type (e.g. god_file, orphan,
@@ -151,6 +163,7 @@ def register_analysis_tools(mcp):
     def cube_cluster_files(
         k: int | None = None,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Cluster files by similarity using K-means on feature vectors.
@@ -167,6 +180,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             k: Number of clusters. If None, finds optimal K automatically.
 
         Returns:
@@ -188,6 +204,7 @@ def register_analysis_tools(mcp):
         summary_only: bool = False,
         limit: int = 50,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Get prioritized refactoring suggestions for the codebase.
@@ -214,6 +231,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             summary_only: If True, return only aggregate counts (by_action,
                 by_priority) without the full suggestions list. Use this for
                 lightweight overview — avoids large payloads on big codebases.
@@ -322,7 +342,7 @@ def register_analysis_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_detect_clones(project: str | None = None) -> dict[str, Any]:
+    def cube_detect_clones(project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Detect code clones (duplicate/similar code) in the codebase.
 
@@ -346,6 +366,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
         """
         from delta_cube.cube.clones import detect_code_clones
 
@@ -358,6 +381,7 @@ def register_analysis_tools(mcp):
         summary_only: bool = False,
         limit: int = 50,
         project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Calculate technical debt score for the codebase.
@@ -377,6 +401,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             summary_only: If True, omit the full per-file ``all_files`` list
                 and cap ``top_debt_files`` to ``limit`` entries. Use this for
                 lightweight overview — avoids large payloads on big codebases.
@@ -404,7 +431,7 @@ def register_analysis_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_analyze_surface(project: str | None = None) -> dict[str, Any]:
+    def cube_analyze_surface(project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Analyze the API surface of all modules.
 
@@ -425,6 +452,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
         """
         from delta_cube.cube.surface import analyze_api_surface
 
@@ -433,7 +463,7 @@ def register_analysis_tools(mcp):
 
     @mcp.tool()
     @scoped_tool
-    def cube_detect_drift(project: str | None = None) -> dict[str, Any]:
+    def cube_detect_drift(project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Detect code drift - files that are diverging unexpectedly.
 
@@ -453,6 +483,9 @@ def register_analysis_tools(mcp):
         Args:
             project: The indexed project's name or root (cube_list_projects), or
                 '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
         """
         from delta_cube.cube.drift import detect_drift
 

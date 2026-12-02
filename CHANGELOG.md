@@ -15,6 +15,12 @@
   repository in the machine-wide database. Contracts and tensions join two files only when both
   are in the project, so cross-project lines are left out. The exported HTML names its project
   in the header. A scoped smell pass replaces only that project's stored smells.
+- A branch is part of the scope. Every indexed row keeps the branch its checkout was on
+  (`code_points.branch`, an additive column, read from `.git/HEAD` with no git process,
+  worktrees included; a detached HEAD is its commit). The same tools take `branch` to read only
+  the rows indexed on it; without it the answer names the branch the rows were read on and adds a
+  `branch_note` when the checkout is on another branch now or when the rows mix branches.
+  `cube_list_projects` lists each project's `branches`.
 
 ### Added
 

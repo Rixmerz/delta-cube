@@ -120,3 +120,52 @@ def test_a_scoped_smell_pass_keeps_the_other_projects_rows(tools):
     fns["cube_detect_smells"](project="big")
     after = c.execute("SELECT COUNT(*) AS n FROM code_smells WHERE project = ?", (str(small),)).fetchone()["n"]
     assert after == before
+
+
+def _checkout(repo, branch):
+    (repo / ".git" / "HEAD").write_text(f"ref: refs/heads/{branch}\n")
+
+
+def test_rows_keep_the_branch_they_were_read_on(tools):
+    fns, c, big, _ = tools
+    head = (big / ".git" / "HEAD").read_text().split("refs/heads/")[1].strip()
+    answer = fns["cube_get_stats"](project="big")
+    assert answer["branch"] == head and "branch_note" not in answer
+    listed = {p["project"]: p["branches"] for p in fns["cube_list_projects"]()["projects"]}
+    assert listed[str(big)] == [head]
+
+
+def test_a_checkout_on_another_branch_is_warned(tools):
+    fns, _, big, _ = tools
+    _checkout(big, "feature")
+    answer = fns["cube_get_stats"](project="big")
+    assert "'feature'" in answer["branch_note"]
+
+
+def test_branch_narrows_to_the_rows_read_on_it(tools):
+    fns, _, big, _ = tools
+    head = (big / ".git" / "HEAD").read_text().split("refs/heads/")[1].strip()
+    _checkout(big, "feature")
+    (big / "src" / "only_on_feature.py").write_text("def g(x):\n    return x\n")
+    DeltaCodeCube(tools[1]).index_file(str(big / "src" / "only_on_feature.py"))
+    mixed = fns["cube_get_stats"](project="big")
+    assert mixed["total_files"] == 7 and "mixes rows" in mixed["branch_note"]
+    assert fns["cube_get_stats"](project="big", branch="feature")["total_files"] == 1
+    assert fns["cube_get_stats"](project="big", branch=head)["total_files"] == 6
+    refused = fns["cube_get_stats"](project="big", branch="nope")
+    assert refused["isError"] and set(refused["branches"]) == {head, "feature"}
+
+
+def test_a_worktree_reads_its_own_branch(tmp_path):
+    from delta_cube.db.projects import current_branch
+
+    gitdir = tmp_path / "main" / ".git" / "worktrees" / "wt"
+    gitdir.mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/topic\n")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").write_text(f"gitdir: {gitdir}\n")
+    assert current_branch(wt) == "topic"
+    (gitdir / "HEAD").write_text("0123456789abcdef0123\n")
+    assert current_branch(wt) == "0123456789ab"
+    assert current_branch(tmp_path) is None

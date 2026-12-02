@@ -20,7 +20,7 @@ PROJECT_DOC = (
 def scoped_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
     """Run `fn` with `code_points` narrowed to the project its `project` argument names.
 
-    `fn` declares `project: str | None = None` itself, so the tool's schema shows it;
+    `fn` declares `project: str | None = None` and `branch: str | None = None` itself, so the tool's schema shows it;
     the wrapper takes it, and the answer carries `project` (and `scope_note` when the
     default chose among several).
     """
@@ -28,11 +28,12 @@ def scoped_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, An
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         project = kwargs.get("project")
+        branch = kwargs.get("branch")
         with get_connection() as conn:
-            root, said, err = scope.resolve(conn, project)
+            root, said, err = scope.resolve(conn, project, branch)
             if err:
                 return err
-            with scope.scoped(conn, root):
+            with scope.scoped(conn, root, branch):
                 result = fn(*args, **kwargs)
         if isinstance(result, dict) and "error" not in result:
             return {**result, **said}

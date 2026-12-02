@@ -224,8 +224,13 @@ def indexed_projects(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     still in here, and hiding it would make the counts disagree with
     ``code_points``.
     """
+    branches: dict[Any, list[str]] = {}
+    for row in conn.execute(
+        "SELECT DISTINCT project, branch FROM code_points WHERE branch IS NOT NULL ORDER BY branch"
+    ):
+        branches.setdefault(row["project"], []).append(row["branch"])
     return [
-        dict(row)
+        {**dict(row), "branches": branches.get(row["project"], [])}
         for row in conn.execute(
             """
             SELECT project,
