@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-02
+
 ### Changed
 
 - The read tools answer about one project (#7). `cube_export_html`, `cube_get_stats`,
@@ -29,9 +31,6 @@
   with their contracts, deltas, tensions and stored smells and metrics. Their history is lost;
   the answer counts what went. `cube_index_directory(path, rebuild=True)` purges `path` and
   indexes it from nothing in one call.
-
-### Added
-
 - A Claude Code plugin in `plugin/` (manifest, pinned `uvx delta-cube` MCP declaration and a `delta-cube` skill), installable from a marketplace via `git-subdir` path `plugin`.
 
 ## [0.5.0] — 2026-11-28

@@ -1,6 +1,6 @@
 {
   "name": "delta-cube",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Structural code analysis for AI agents: hotspots, did-this-change-make-it-worse review, clones, cycles and debt. Bundles the delta-cube MCP server and a skill that says which one call answers which question.",
   "author": {
     "name": "Rixmerz"
