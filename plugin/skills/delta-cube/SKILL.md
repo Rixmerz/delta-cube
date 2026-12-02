@@ -78,6 +78,8 @@ cube_review_changes(paths=[...] | base="main", project=None, limit=10)
 | Import contracts of a file | `cube_get_contracts(path=None, direction="both")` |
 | Suggested refactors | `cube_get_suggestions(summary_only=False, limit=50)` |
 | Remove deleted files from the index | `cube_prune_stale(dry_run=False)` |
+| An index that went wrong (wrong root, a folder that should be excluded, a gone branch) | `cube_index_directory(path, rebuild=True)`, or `cube_purge(project=…, dry_run=True)` first |
+| One project or branch only | pass `project=` (and `branch=`) to any read tool; omitted, the latest indexed project; `"*"` for all |
 
 These tools work on the whole database, not one project: `cube_detect_smells`,
 `cube_detect_clones`, `cube_get_debt`. With several projects indexed, prefer

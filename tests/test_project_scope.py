@@ -169,3 +169,42 @@ def test_a_worktree_reads_its_own_branch(tmp_path):
     (gitdir / "HEAD").write_text("0123456789abcdef0123\n")
     assert current_branch(wt) == "0123456789ab"
     assert current_branch(tmp_path) is None
+
+
+def test_purge_forgets_one_project_and_keeps_the_others(tools):
+    fns, c, big, small = tools
+    fns["cube_detect_smells"](project="*")
+    dry = fns["cube_purge"](project="big", dry_run=True)
+    assert dry["would_purge"]["files"] == 6
+    assert c.execute("SELECT COUNT(*) AS n FROM code_points").fetchone()["n"] == 8
+    done = fns["cube_purge"](project="big")
+    assert done["purged"]["files"] == 6
+    left = c.execute("SELECT DISTINCT project FROM code_points").fetchall()
+    assert [r["project"] for r in left] == [str(small)]
+    assert c.execute(
+        "SELECT COUNT(*) AS n FROM contracts c JOIN code_points p ON p.id IN (c.caller_id, c.callee_id) "
+        "WHERE p.project = ?", (str(big),)
+    ).fetchone()["n"] == 0
+    assert c.execute(
+        "SELECT COUNT(*) AS n FROM code_smells WHERE project = ?", (str(big),)
+    ).fetchone()["n"] == 0
+
+
+def test_purge_by_path_and_by_branch(tools):
+    fns, c, big, _ = tools
+    assert fns["cube_purge"](path=str(big / "src"), branch="nope")["purged"]["files"] == 0
+    assert fns["cube_purge"](path=str(big / "src"))["purged"]["files"] == 6
+    assert fns["cube_purge"](project="*")["isError"]
+    assert fns["cube_purge"]()["isError"]
+
+
+def test_rebuild_purges_then_indexes_again(tools):
+    fns, c, big, _ = tools
+    (big / "src" / "m5.py").unlink()
+    (big / "vendor").mkdir()
+    (big / "vendor" / "lib.py").write_text("def v(x):\n    return x\n")
+    DeltaCodeCube(c).index_directory(str(big))
+    answer = fns["cube_index_directory"](str(big), extra_excludes=["vendor"], rebuild=True)
+    assert answer["purged"]["files"] >= 6
+    rows = [r["file_path"] for r in c.execute("SELECT file_path FROM code_points WHERE project = ?", (str(big),))]
+    assert len(rows) == 5 and not any("/vendor/" in r for r in rows)

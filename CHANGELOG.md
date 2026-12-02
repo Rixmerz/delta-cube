@@ -24,6 +24,14 @@
 
 ### Added
 
+- `cube_purge(project= | path=, branch=, dry_run=)` forgets an index that went wrong: every row
+  of a project, of one of its branches, or under a directory (rows with no project included),
+  with their contracts, deltas, tensions and stored smells and metrics. Their history is lost;
+  the answer counts what went. `cube_index_directory(path, rebuild=True)` purges `path` and
+  indexes it from nothing in one call.
+
+### Added
+
 - A Claude Code plugin in `plugin/` (manifest, pinned `uvx delta-cube` MCP declaration and a `delta-cube` skill), installable from a marketplace via `git-subdir` path `plugin`.
 
 ## [0.5.0] — 2026-11-28
