@@ -72,3 +72,32 @@ def clear_cache() -> None:
     a directory that has since become a project.
     """
     _CACHE.clear()
+
+
+def current_branch(root: str | Path | None) -> str | None:
+    """The branch a git checkout at `root` is on, read from its HEAD file.
+
+    A branch decides what the files say: two branches of one repository can hold
+    different code, so an index is a statement about the branch it was read on.
+    A detached HEAD answers its commit's first twelve characters; a root that is
+    not a git checkout, or whose HEAD cannot be read, answers None. No git
+    process: this runs once per indexed file. A worktree's `.git` is a file
+    naming its git directory, followed here.
+    """
+    if not root:
+        return None
+    try:
+        git = Path(root) / ".git"
+        if git.is_file():
+            line = git.read_text(encoding="utf-8").strip()
+            if not line.startswith("gitdir:"):
+                return None
+            gitdir = Path(line[len("gitdir:"):].strip())
+            git = gitdir if gitdir.is_absolute() else (Path(root) / gitdir)
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    if head.startswith("ref:"):
+        ref = head[len("ref:"):].strip()
+        return ref.removeprefix("refs/heads/")
+    return head[:12] or None

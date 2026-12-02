@@ -95,7 +95,26 @@ def store_smells(conn: sqlite3.Connection, smells: list[dict[str, Any]]) -> int:
         if s.get("file_path")
     ]
 
+    from delta_cube.db.scope import active
+
+    scope = active()
     with conn:
+        if scope is not None:
+            # A scoped run looked at one project only: it replaces that
+            # project's rows and leaves the others', and claims no freshness
+            # for the whole database (the marker below is whole-database).
+            conn.execute("DELETE FROM code_smells WHERE project = ?", (scope,))
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT INTO code_smells (
+                        file_path, project, smell_type, severity,
+                        description, suggestion, metrics, detected_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+            return len(rows)
         conn.execute("DELETE FROM code_smells")
         # Same transaction as the delete. An empty table after this point means
         # "ran and found nothing"; without the marker it was indistinguishable
@@ -205,8 +224,13 @@ def indexed_projects(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     still in here, and hiding it would make the counts disagree with
     ``code_points``.
     """
+    branches: dict[Any, list[str]] = {}
+    for row in conn.execute(
+        "SELECT DISTINCT project, branch FROM code_points WHERE branch IS NOT NULL ORDER BY branch"
+    ):
+        branches.setdefault(row["project"], []).append(row["branch"])
     return [
-        dict(row)
+        {**dict(row), "branches": branches.get(row["project"], [])}
         for row in conn.execute(
             """
             SELECT project,

@@ -62,6 +62,7 @@ def init_database(db_path: Path | str | None = None) -> sqlite3.Connection:
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("tensions", "current_distance", "REAL"),
     ("code_points", "project", "TEXT"),
+    ("code_points", "branch", "TEXT"),
 )
 
 

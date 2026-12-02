@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The read tools answer about one project (#7). `cube_export_html`, `cube_get_stats`,
+  `cube_list_code_points`, `cube_search_by_domain`, `cube_export_positions`,
+  `cube_find_by_criteria`, `cube_get_contracts`, `cube_detect_smells`, `cube_detect_clones`,
+  `cube_get_debt`, `cube_cluster_files`, `cube_analyze_graph`, `cube_get_centrality`,
+  `cube_get_suggestions`, `cube_analyze_surface`, `cube_detect_drift` and the four
+  `cube_generate_*` views take `project` (a name or root as `cube_list_projects` reports it,
+  or `'*'` for every project). Omitted, they default to the most recently indexed project and
+  say so (`project`, and `scope_note` when others are indexed); before, they read every
+  repository in the machine-wide database. Contracts and tensions join two files only when both
+  are in the project, so cross-project lines are left out. The exported HTML names its project
+  in the header. A scoped smell pass replaces only that project's stored smells.
+- A branch is part of the scope. Every indexed row keeps the branch its checkout was on
+  (`code_points.branch`, an additive column, read from `.git/HEAD` with no git process,
+  worktrees included; a detached HEAD is its commit). The same tools take `branch` to read only
+  the rows indexed on it; without it the answer names the branch the rows were read on and adds a
+  `branch_note` when the checkout is on another branch now or when the rows mix branches.
+  `cube_list_projects` lists each project's `branches`.
+
+### Added
+
+- `cube_purge(project= | path=, branch=, dry_run=)` forgets an index that went wrong: every row
+  of a project, of one of its branches, or under a directory (rows with no project included),
+  with their contracts, deltas, tensions and stored smells and metrics. Their history is lost;
+  the answer counts what went. `cube_index_directory(path, rebuild=True)` purges `path` and
+  indexes it from nothing in one call.
+
 ### Added
 
 - A Claude Code plugin in `plugin/` (manifest, pinned `uvx delta-cube` MCP declaration and a `delta-cube` skill), installable from a marketplace via `git-subdir` path `plugin`.

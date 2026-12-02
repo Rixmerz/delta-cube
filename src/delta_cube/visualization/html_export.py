@@ -32,6 +32,7 @@ def generate_html_visualization(
     contracts: list[dict[str, Any]] | None = None,
     tensions: list[dict[str, Any]] | None = None,
     output_path: str | None = None,
+    project: str | None = None,
 ) -> str:
     """
     Generate an interactive HTML visualization of the code cube.
@@ -40,6 +41,8 @@ def generate_html_visualization(
         code_points: List of code point dictionaries with positions.
         contracts: Optional list of contract relationships.
         tensions: Optional list of detected tensions.
+        project: The project root the points are scoped to, shown in the header;
+            None says every indexed project.
         output_path: Optional path to save the HTML file.
 
     Returns:
@@ -99,7 +102,7 @@ def generate_html_visualization(
             tension_ids.add(tension.get("caller_path", ""))
             tension_ids.add(tension.get("callee_path", ""))
 
-    html = _generate_html(points_data, contract_lines, list(tension_ids))
+    html = _generate_html(points_data, contract_lines, list(tension_ids), project)
 
     if output_path:
         Path(output_path).write_text(html, encoding="utf-8")
@@ -111,8 +114,12 @@ def _generate_html(
     points: list[dict],
     contracts: list[dict],
     tension_paths: list[str],
+    project: str | None = None,
 ) -> str:
     """Generate the complete HTML document."""
+    import html as _html
+
+    scope_label = _html.escape(project) if project else "All indexed projects"
     points_json = json.dumps(points)
     contracts_json = json.dumps(contracts)
     tension_paths_json = json.dumps(tension_paths)
@@ -219,6 +226,7 @@ def _generate_html(
         <canvas id="canvas"></canvas>
         <div id="info">
             <h1>DeltaCodeCube</h1>
+            <div id="scope">Project: {scope_label}</div>
             <div id="stats">Loading...</div>
         </div>
         <div id="legend">

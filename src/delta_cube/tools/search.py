@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 from delta_cube.cube import DeltaCodeCube
 from delta_cube.utils import convert_numpy_types
@@ -37,9 +39,12 @@ def register_search_tools(mcp):
             return convert_numpy_types(cube.compare_files(path_a, path_b))
 
     @mcp.tool()
+    @scoped_tool
     def cube_export_positions(
         format: str = "3d",
         include_features: bool = False,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Export code point positions for external visualization.
@@ -48,6 +53,11 @@ def register_search_tools(mcp):
         Supports multiple formats for different visualization tools.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             format: Export format:
                    - '3d': Simplified 3D coordinates (x=lexical, y=structural, z=semantic)
                    - 'json': Full JSON with optional feature vectors
@@ -62,12 +72,15 @@ def register_search_tools(mcp):
             return convert_numpy_types(cube.export_positions(format=format, include_features=include_features))
 
     @mcp.tool()
+    @scoped_tool
     def cube_find_by_criteria(
         domain: str | None = None,
         min_lines: int | None = None,
         max_lines: int | None = None,
         similar_to: str | None = None,
         limit: int = 20,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Find files matching multiple criteria.
@@ -76,6 +89,11 @@ def register_search_tools(mcp):
         in a single query. More flexible than individual search tools.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             domain: Filter by domain ('auth', 'db', 'api', 'ui', 'util').
             min_lines: Minimum line count filter.
             max_lines: Maximum line count filter.
@@ -147,8 +165,11 @@ def register_search_tools(mcp):
             )
 
     @mcp.tool()
+    @scoped_tool
     def cube_export_html(
         output_path: str | None = None,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Export an interactive HTML visualization of the code cube.
@@ -163,6 +184,11 @@ def register_search_tools(mcp):
         No external dependencies - all JavaScript is embedded.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             output_path: Optional path to save the HTML file.
                         If not provided, returns HTML content.
 
@@ -186,6 +212,17 @@ def register_search_tools(mcp):
             tension_detector = TensionDetector(conn)
             tensions = tension_detector.get_tensions(status="detected", limit=100)
             tensions_data = [t.to_dict() for t in tensions]
+            from delta_cube.db.scope import active
+
+            scope_root = active()
+            if scope_root is not None:
+                # Tensions are not read through `code_points`; keep the ones
+                # whose two files are both in the project, as contracts are.
+                inside = {p["path"] for p in code_points}
+                tensions_data = [
+                    t for t in tensions_data
+                    if t["caller_path"] in inside and t["callee_path"] in inside
+                ]
 
             # Generate HTML
             html = generate_html_visualization(
@@ -193,6 +230,7 @@ def register_search_tools(mcp):
                 contracts=contracts,
                 tensions=tensions_data,
                 output_path=output_path,
+                project=scope_root,
             )
 
             if output_path:

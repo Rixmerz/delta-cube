@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 from delta_cube.cube import DeltaCodeCube
 from delta_cube.utils import convert_numpy_types
@@ -35,6 +37,7 @@ def register_core_tools(mcp):
         patterns: list[str] | None = None,
         recursive: bool = True,
         extra_excludes: list[str] | None = None,
+        rebuild: bool = False,
     ) -> dict[str, Any]:
         """
         Index all code files in a directory.
@@ -52,12 +55,22 @@ def register_core_tools(mcp):
             recursive: Whether to search recursively (default: True).
             extra_excludes: Additional directory names to exclude beyond the
                 defaults (e.g. ["vendor", "third_party"]).
+            rebuild: Forget every row under `path` first (its contracts, deltas,
+                tensions and stored analysis too) and index it from nothing. For an
+                index that went wrong: files that should have been excluded, the
+                wrong root, an older build. The history of those files is lost.
 
         Returns:
-            Summary of indexed files and pruned stale entries.
+            Summary of indexed files and pruned stale entries (and `purged`, with
+            rebuild).
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
+            purged = None
+            if rebuild:
+                from delta_cube.db.purge import purge
+
+                purged = purge(conn, path=path)["purged"]
 
             # Prune files that no longer exist on disk
             pruned = cube.prune_stale_files()
@@ -65,6 +78,7 @@ def register_core_tools(mcp):
             code_points = cube.index_directory(path, patterns, recursive, extra_excludes)
 
             return convert_numpy_types({
+                **({"purged": purged} if purged is not None else {}),
                 "indexed_count": len(code_points),
                 "pruned_count": len(pruned),
                 "pruned_files": pruned,
@@ -113,6 +127,53 @@ def register_core_tools(mcp):
                 "total_pruned": len(stale) + len(excluded),
                 "dry_run": dry_run,
             }
+
+    @mcp.tool()
+    def cube_purge(
+        project: str | None = None,
+        path: str | None = None,
+        branch: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Forget what was indexed for a project, a branch of it, or a directory.
+
+        For an index that went wrong in a way re-indexing does not repair: a
+        directory that should have been excluded, a tree indexed under the wrong
+        root, rows of a branch that is gone. Deletes the files' rows with their
+        contracts, deltas, tensions and stored smells and metrics: their history
+        is lost. To purge and index again in one call, use
+        cube_index_directory(path, rebuild=True).
+
+        Args:
+            project: The indexed project's name or root (cube_list_projects).
+            path: Every row under this directory, whatever project it names
+                (rows indexed before projects were recorded have none).
+            branch: Only the rows indexed on this branch.
+            dry_run: Count what would go without deleting.
+
+        Returns:
+            What was purged (or would be): files, contracts, deltas, smells,
+            file_metrics.
+        """
+        from delta_cube.cube.review import _resolve_project
+        from delta_cube.db.purge import purge
+
+        if (project is None) == (path is None):
+            return {"error": "Pass exactly one of project or path.", "isError": True}
+        if project == "*":
+            return {
+                "error": "cube_purge forgets one project at a time.",
+                "isError": True,
+                "hint": "Name it, or delete the database file to start over.",
+            }
+        with get_connection() as conn:
+            root = None
+            if project is not None:
+                root, err = _resolve_project(conn, project)
+                if err:
+                    return err
+            return purge(conn, root=root, path=path, branch=branch, dry_run=dry_run)
 
     @mcp.tool()
     def cube_get_position(path: str) -> dict[str, Any]:
@@ -179,13 +240,19 @@ def register_core_tools(mcp):
             return convert_numpy_types(payload)
 
     @mcp.tool()
-    def cube_search_by_domain(domain: str, limit: int = 10) -> dict[str, Any]:
+    @scoped_tool
+    def cube_search_by_domain(domain: str, limit: int = 10, project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Find code files by semantic domain.
 
         Searches for files classified in a specific functional domain.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             domain: Domain name ('auth', 'db', 'api', 'ui', 'util').
             limit: Maximum results (default: 10).
 
@@ -198,7 +265,8 @@ def register_core_tools(mcp):
             return convert_numpy_types({"files": results, "domain": domain, "count": len(results)})
 
     @mcp.tool()
-    def cube_get_stats() -> dict[str, Any]:
+    @scoped_tool
+    def cube_get_stats(project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         Get statistics about the DeltaCodeCube.
 
@@ -206,6 +274,13 @@ def register_core_tools(mcp):
 
         Returns:
             Cube statistics.
+        
+        Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
         """
         with get_connection() as conn:
             cube = DeltaCodeCube(conn)
@@ -243,11 +318,17 @@ def register_core_tools(mcp):
             return convert_numpy_types({"projects": projects, "count": len(projects)})
 
     @mcp.tool()
-    def cube_list_code_points(limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    @scoped_tool
+    def cube_list_code_points(limit: int = 100, offset: int = 0, project: str | None = None, branch: str | None = None) -> dict[str, Any]:
         """
         List all indexed code points.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             limit: Maximum results (default: 100).
             offset: Offset for pagination (default: 0).
 

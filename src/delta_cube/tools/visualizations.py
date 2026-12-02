@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 
 
@@ -9,10 +11,13 @@ def register_visualization_tools(mcp):
     """Register visualization tools with MCP server."""
 
     @mcp.tool()
+    @scoped_tool
     def cube_generate_timeline(
         project_path: str,
         output_path: str | None = None,
         limit: int = 100,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Generate an interactive timeline visualization of code changes.
@@ -26,6 +31,11 @@ def register_visualization_tools(mcp):
         Outputs an HTML file that can be opened in any browser.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             project_path: Path to the project root (for git history).
             output_path: Where to save HTML file. Default: project_path/deltacodecube_timeline.html
             limit: Maximum events to include (default: 100).
@@ -46,9 +56,12 @@ def register_visualization_tools(mcp):
             return generate_timeline(conn, project_path, output_path, limit)
 
     @mcp.tool()
+    @scoped_tool
     def cube_generate_matrix(
         project_path: str = ".",
         output_path: str | None = None,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Generate an interactive dependency matrix visualization.
@@ -62,6 +75,11 @@ def register_visualization_tools(mcp):
         Click cells for relationship details.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             project_path: Path to the project root.
             output_path: Where to save HTML file. Default: project_path/deltacodecube_matrix.html
 
@@ -82,9 +100,12 @@ def register_visualization_tools(mcp):
             return generate_dependency_matrix(conn, output_path, project_path)
 
     @mcp.tool()
+    @scoped_tool
     def cube_generate_heatmap(
         project_path: str = ".",
         output_path: str | None = None,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Generate a code heatmap visualization.
@@ -98,6 +119,11 @@ def register_visualization_tools(mcp):
         Toggle between metrics. Grouped by domain.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             project_path: Path to the project root.
             output_path: Where to save HTML file. Default: project_path/deltacodecube_heatmap.html
 
@@ -118,9 +144,12 @@ def register_visualization_tools(mcp):
             return generate_heatmap(conn, output_path, project_path)
 
     @mcp.tool()
+    @scoped_tool
     def cube_generate_architecture(
         project_path: str = ".",
         output_path: str | None = None,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Generate an interactive architecture diagram.
@@ -135,6 +164,11 @@ def register_visualization_tools(mcp):
         Pan, zoom, and hover for details.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             project_path: Path to the project root.
             output_path: Where to save HTML file. Default: project_path/deltacodecube_architecture.html
 

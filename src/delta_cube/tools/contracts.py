@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from delta_cube.tools._scope import scoped_tool
+
 from delta_cube.db.database import get_connection
 from delta_cube.cube import DeltaCodeCube
 
@@ -10,10 +12,13 @@ def register_contract_tools(mcp):
     """Register contract tools with MCP server."""
 
     @mcp.tool()
+    @scoped_tool
     def cube_get_contracts(
         path: str | None = None,
         direction: str = "both",
         limit: int = 100,
+        project: str | None = None,
+        branch: str | None = None,
     ) -> dict[str, Any]:
         """
         Get contracts (dependencies) between code files.
@@ -23,6 +28,11 @@ def register_contract_tools(mcp):
         distance between caller and callee in the 63D feature space.
 
         Args:
+            project: The indexed project's name or root (cube_list_projects), or
+                '*' for every project. Omitted: the most recently indexed one.
+            branch: Only the rows indexed on this branch of the project. Omitted, the
+                answer says the branch the rows were read on and warns when the
+                checkout is on another.
             path: Optional file path to filter contracts for a specific file.
             direction: Filter direction when path is provided:
                       - 'incoming': Files that import this file (dependents)
